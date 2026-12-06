@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Film frame: left half still a negative (orange mask), right half inverted to the positive. -->
+  <defs>
+    <clipPath id="frame"><rect x="92" y="164" width="328" height="184" rx="10"/></clipPath>
+    <clipPath id="neg"><rect x="0" y="0" width="256" height="512"/></clipPath>
+    <clipPath id="pos"><rect x="256" y="0" width="256" height="512"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#1d1d1d"/>
+  <rect x="0" y="112" width="512" height="288" fill="#c8742c"/>
+  <g fill="#1d1d1d">
+    <rect x="36" y="128" width="40" height="24" rx="6"/><rect x="116" y="128" width="40" height="24" rx="6"/>
+    <rect x="196" y="128" width="40" height="24" rx="6"/><rect x="276" y="128" width="40" height="24" rx="6"/>
+    <rect x="356" y="128" width="40" height="24" rx="6"/><rect x="436" y="128" width="40" height="24" rx="6"/>
+    <rect x="36" y="360" width="40" height="24" rx="6"/><rect x="116" y="360" width="40" height="24" rx="6"/>
+    <rect x="196" y="360" width="40" height="24" rx="6"/><rect x="276" y="360" width="40" height="24" rx="6"/>
+    <rect x="356" y="360" width="40" height="24" rx="6"/><rect x="436" y="360" width="40" height="24" rx="6"/>
+  </g>
+  <g clip-path="url(#frame)">
+    <g clip-path="url(#neg)">
+      <rect x="0" y="0" width="512" height="512" fill="#7a3d16"/>
+      <circle cx="256" cy="232" r="44" fill="#26346e"/>
+      <path d="M92 300 C170 262 250 268 300 290 S380 300 420 282 V360 H92 Z" fill="#d9926a"/>
+    </g>
+    <g clip-path="url(#pos)">
+      <rect x="0" y="0" width="512" height="512" fill="#74afe0"/>
+      <circle cx="256" cy="232" r="44" fill="#ffd34d"/>
+      <path d="M92 300 C170 262 250 268 300 290 S380 300 420 282 V360 H92 Z" fill="#4c8a3a"/>
+    </g>
+  </g>
+  <rect x="254" y="164" width="4" height="184" fill="#fff" opacity=".85"/>
+</svg>
