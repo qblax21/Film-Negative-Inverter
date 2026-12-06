@@ -61,4 +61,42 @@ roll.forEach((img, i) => {
   const e = evaluate('roll frame ' + (i + 1), img, 'color', res);
   if (!e.ok || e.iou < 0.95 || e.cast > 12) fails++;
 });
+
+// photos / scans of whole strips: every whole frame found, right film type, neutral greys
+const { makeStrips } = require('./make-test-strips.js');
+const STRIPS = [
+  ['strips: B&W, light box, tilt, finger', { film: 'bw', tilt: 1.5, finger: true }],
+  ['strips: colour, light box, tilt', { film: 'color', tilt: -1, light: [1, 1, 1] }],
+  ['strips: colour, warm light box', { film: 'color', light: [1, 0.85, 0.62] }],
+  ['strips: B&W, vertical', { film: 'bw', vertical: true, tilt: 0.6, w: 1700, h: 2400 }],
+  ['strip scan: colour, holder', { film: 'color', holder: true, k: 12, w: 1500, h: 480, strips: [{ c: 20, u0: -5, u1: 130, phase: 3 }] }],
+];
+const iouOf = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)); return (ix * iy) / (a.w * a.h + b.w * b.h - ix * iy); };
+for (const [name, o] of STRIPS) {
+  const img = makeStrips(o), t0 = Date.now();
+  const ff = Neg.findFrames(img, false), ms = Date.now() - t0;
+  const got = ff ? ff.frames : [];
+  const ious = img.frames.map((t) => Math.max(0, ...got.map((g) => iouOf(t.crop, g))));
+  const extra = got.filter((g) => !img.frames.concat(img.maybe).some((t) => iouOf(t.crop, g) > 0.5)).length;
+  let cast = 0, mid = '';
+  if (ff && got.length) {
+    const t = img.frames[0], g = got.reduce((b, q) => (iouOf(t.crop, q) > iouOf(t.crop, b) ? q : b));
+    // as the app does: the frames of the photo share their dye contrasts (median over the roll)
+    const strip = (crop) => ({ crop, base: ff.base, mode: ff.mode });
+    const sl = got.map((q) => Neg.autoFrame(img, { linear: false, s: DEF, strip: strip(q) })).filter((q) => q.slopeMethod === 'texture').map((q) => q.ownSlope);
+    const rollSlope = ff.mode !== 'bw' && sl.length > 1 ? Neg.median3(sl) : null;
+    const res = Neg.autoFrame(img, { linear: false, s: DEF, autoWB: true, strip: strip(g), rollSlope });
+    const r = Neg.rectOf(img, res.crop, 0), s = Object.assign({}, DEF, { mode: res.mode, linear: false, exposure: res.ev });
+    const out = Neg.processRect(img, r, Neg.buildLUTs(res.an, s, res.base, res.wb), res.mode, 1);
+    const at = (u, v) => { const [x, y] = t.map(u, v).map(Math.round), a = [0, 0, 0];
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const q = ((y - r.y + j) * r.w + x - r.x + i) * 3; for (let c = 0; c < 3; c++) a[c] += out[q + c] / 257 / 25; }
+      return a.map(Math.round); };
+    const greys = [1, 2, 3, 4].map((k) => at(0.645 + k * 0.05, 0.69));
+    cast = Math.max(...greys.map((q) => Math.max(...q) - Math.min(...q)));
+    mid = greys[2].join(',');
+  }
+  const ok = ff && ff.mode === o.film && ious.every((v) => v > 0.9) && !extra && cast <= 12;
+  if (!ok) fails++;
+  console.log(`${name.padEnd(38)} type ${ff ? ff.mode : 'none'}  frames ${got.length}/${img.frames.length} worst IoU ${Math.min(...ious).toFixed(3)} extra ${extra}  grey cast ${cast} mid-grey ${mid}  ${ms} ms${ok ? '' : '  <-- FAIL'}`);
+}
 console.log(fails ? `${fails} case(s) outside limits` : 'all cases within limits');

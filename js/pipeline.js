@@ -208,14 +208,30 @@
   // Colour negative, B&W negative or slide, from the scan's colour.
   function detectMode(sm, linear) {
     const L = logLUT(linear), d = sm.data, W = sm.w, H = sm.h;
-    let n = 0, mr = 0, mb = 0, s1 = 0, s2 = 0, q1 = 0, q2 = 0;
-    for (let y = Math.floor(H * 0.15); y < H * 0.85; y++) for (let x = Math.floor(W * 0.15); x < W * 0.85; x++) {
-      const p = (y * W + x) * 3, r = L[d[p]], g = L[d[p + 1]], b = L[d[p + 2]];
-      mr += r - g; mb += b - g; s1 += r - g; s2 += b - g; q1 += (r - g) ** 2; q2 += (b - g) ** 2; n++;
+    // Bare light around the film (a light box in a phone photo) shows the light's own colour:
+    // judge the film's colour against it.
+    let lr = 0, lb = 0, ln = 0;
+    for (let i = 0; i < W * H; i++) {
+      const r = L[d[i * 3]], g = L[d[i * 3 + 1]], b = L[d[i * 3 + 2]];
+      if (r > -0.12 && g > -0.12 && b > -0.12) { lr += r - g; lb += b - g; ln++; }
     }
-    mr /= n; mb /= n;
-    const chromaSD = Math.sqrt(Math.max(0, q1 / n - (s1 / n) ** 2) + Math.max(0, q2 / n - (s2 / n) ** 2));
-    if (chromaSD < 0.04 && Math.abs(mr) < 0.1 && Math.abs(mb) < 0.1) return 'bw';
+    const ref = ln >= W * H * 0.01 ? [lr / ln, lb / ln] : [0, 0];
+    const cr = [], cb = [];
+    for (let y = Math.floor(H * 0.15); y < H * 0.85; y++) for (let x = Math.floor(W * 0.15); x < W * 0.85; x++) {
+      const p = (y * W + x) * 3;
+      if (d[p] < 300 || d[p + 1] < 300 || d[p + 2] < 300) continue; // opaque: no colour to read
+      const g = L[d[p + 1]];
+      cr.push(L[d[p]] - g); cb.push(L[d[p + 2]] - g);
+    }
+    if (!cr.length) return 'color';
+    const med = (a) => a.slice().sort((p, q) => p - q)[a.length >> 1];
+    const mr0 = med(cr), mb0 = med(cb);
+    // spread of colours: most of a B&W negative is one colour (a few coloured things, like
+    // fingers holding the strip, don't count)
+    const dist = cr.map((v, i) => Math.hypot(v - mr0, cb[i] - mb0)).sort((p, q) => p - q);
+    const spread = dist[Math.floor(dist.length * 0.85)];
+    const mr = mr0 - ref[0], mb = mb0 - ref[1];
+    if (spread < 0.05 && Math.abs(mr) < 0.1 && Math.abs(mb) < 0.1) return 'bw';
     if (mr - mb > 0.2) return 'color'; // orange mask: red passes far more light than blue
     // No orange cast: a slide (black, opaque surround), or a negative white-balanced in camera.
     let edge = 0, en = 0;
@@ -388,26 +404,217 @@
     return { x: px, y: py, w: Math.max(1, Math.min(img.w - px, Math.round(w * img.w))), h: Math.max(1, Math.min(img.h - py, Math.round(h * img.h))) };
   }
 
+  // ---------------- film strips: every frame in a photo or scan of 35 mm strips ----------------
+  // Sprocket holes give the strips' position, angle and scale. Sizes are in hole pitches p
+  // (4.75 mm): the hole rows are 29 mm apart, a frame is 36 x 24 mm, frames repeat every 8 holes.
+  const MM = 1 / 4.75, ROWS = 29 * MM, FW = 36 * MM, FH = 24 * MM, ADV = 8;
+
+  // Small clear blobs of hole shape. G: mean density per pixel.
+  function holeBlobs(G, W, H, thr) {
+    const N = W * H, lab = new Uint8Array(N), stack = new Int32Array(N), out = [];
+    for (let i = 0; i < N; i++) {
+      if (lab[i] || G[i] >= thr) continue;
+      let sp = 0, area = 0, x0 = W, x1 = -1, y0 = H, y1 = -1, sx = 0, sy = 0;
+      stack[sp++] = i; lab[i] = 1;
+      while (sp) {
+        const j = stack[--sp], x = j % W, y = (j - x) / W;
+        area++; sx += x; sy += y;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && !lab[j - 1] && G[j - 1] < thr) { lab[j - 1] = 1; stack[sp++] = j - 1; }
+        if (x < W - 1 && !lab[j + 1] && G[j + 1] < thr) { lab[j + 1] = 1; stack[sp++] = j + 1; }
+        if (y > 0 && !lab[j - W] && G[j - W] < thr) { lab[j - W] = 1; stack[sp++] = j - W; }
+        if (y < H - 1 && !lab[j + W] && G[j + W] < thr) { lab[j + W] = 1; stack[sp++] = j + W; }
+      }
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      if (area < 10 || area > N * 0.004 || bw < 3 || bh < 3 || area < bw * bh * 0.5 || Math.max(bw, bh) > 2.5 * Math.min(bw, bh)) continue;
+      if (x0 === 0 || y0 === 0 || x1 === W - 1 || y1 === H - 1) continue;
+      out.push({ x: sx / area, y: sy / area, bw, bh });
+    }
+    return out;
+  }
+
+  // Group blobs into straight rows of evenly spaced holes. vertical: strips run top to bottom.
+  function holeRows(blobs, vertical) {
+    const h = blobs.map((b) => vertical ? { a: b.y, c: b.x, sa: b.bh, sc: b.bw } : { a: b.x, c: b.y, sa: b.bw, sc: b.bh });
+    h.sort((p, q) => p.a - q.a);
+    const par = h.map((_, i) => i), find = (i) => (par[i] === i ? i : (par[i] = find(par[i])));
+    for (let i = 0; i < h.length; i++) for (let j = i + 1; j < h.length && h[j].a - h[i].a < 3 * Math.sqrt(h[i].sa * h[i].sc); j++) {
+      const p = h[i], q = h[j], sa = (p.sa + q.sa) / 2, sc = (p.sc + q.sc) / 2, da = q.a - p.a;
+      const gm = Math.sqrt(sa * sc);
+      if (da < 1.4 * gm || da > 2.8 * gm || da < 1.1 * sa || Math.abs(q.c - p.c) > 0.5 * sc + 0.08 * da) continue;
+      if (q.sa > p.sa * 1.55 || p.sa > q.sa * 1.55 || q.sc > p.sc * 1.55 || p.sc > q.sc * 1.55) continue;
+      par[find(i)] = find(j);
+    }
+    const groups = new Map();
+    h.forEach((p, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(p); });
+    const fit = (m) => { // c = a0 + b * a, least squares
+      let sa = 0, sc = 0, saa = 0, sac = 0;
+      for (const p of m) { sa += p.a; sc += p.c; saa += p.a * p.a; sac += p.a * p.c; }
+      const n = m.length, den = n * saa - sa * sa, b = den ? (n * sac - sa * sc) / den : 0;
+      return { a0: (sc - b * sa) / n, b };
+    };
+    let rows = [...groups.values()].filter((m) => m.length >= 4).map((m) => Object.assign({ m }, fit(m)));
+    // rows broken by a missing hole: join collinear pieces
+    rows.sort((p, q) => q.m.length - p.m.length);
+    for (let i = 0; i < rows.length; i++) for (let j = rows.length - 1; j > i; j--) {
+      const r = rows[i], sc = r.m.reduce((s, p) => s + p.sc, 0) / r.m.length;
+      if (rows[j].m.every((p) => Math.abs(p.c - (r.a0 + r.b * p.a)) < 0.6 * sc)) { r.m.push(...rows[j].m); Object.assign(r, fit(r.m)); rows.splice(j, 1); }
+    }
+    for (const r of rows) {
+      r.m.sort((p, q) => p.a - q.a);
+      const gaps = []; for (let i = 1; i < r.m.length; i++) gaps.push(r.m[i].a - r.m[i - 1].a);
+      gaps.sort((p, q) => p - q);
+      const short = gaps.filter((g) => g < 1.5 * gaps[gaps.length >> 2]);
+      r.pitch = short[short.length >> 1] * Math.sqrt(1 + r.b * r.b);
+    }
+    return rows;
+  }
+
+  // Find every whole frame on 35 mm strips. Returns null when there are no strips with both rows
+  // of sprocket holes, else { frames: [normalised crop], base: { raw, D }, light: raw, mode }.
+  function findFrames(img, linear) {
+    const sm = downscale(img, 1000), W = sm.w, H = sm.h, N = W * H, d = sm.data, L = logLUT(linear);
+    const G = new Float32Array(N);
+    for (let i = 0; i < N; i++) G[i] = -(L[d[i * 3]] + L[d[i * 3 + 1]] + L[d[i * 3 + 2]]) / 3;
+    const smp = []; for (let i = 0; i < N; i += 5) smp.push(G[i]);
+    smp.sort((p, q) => p - q);
+    const Dl = smp[Math.floor(smp.length * 0.005)];
+    let best = null;
+    for (const t of [0.015, 0.03, 0.06, 0.12, 0.2, 0.3]) {
+      const blobs = holeBlobs(G, W, H, Dl + t);
+      for (const vertical of [false, true]) {
+        const rows = holeRows(blobs, vertical), n = rows.reduce((s, r) => s + r.m.length, 0);
+        if (!best || n > best.n) best = { n, rows, vertical };
+      }
+    }
+    if (!best || best.rows.length < 2) return null;
+    const { rows, vertical } = best, AL = vertical ? H : W, CR = vertical ? W : H;
+    const p = median3(rows.map((r) => [r.pitch, 0, 0]))[0];
+    const mid = AL / 2, cAt = (r) => r.a0 + r.b * mid;
+    rows.sort((q, r) => cAt(q) - cAt(r));
+    // pairs of rows the width of a strip apart
+    const strips = [], used = new Set();
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const q = rows[i], r = rows[i + 1], s = Math.sqrt(1 + q.b * q.b);
+      const dist = (cAt(r) - cAt(q)) / s;
+      if (used.has(i) || Math.abs(q.b - r.b) > 0.04 || dist < 0.88 * ROWS * p || dist > 1.12 * ROWS * p) continue;
+      strips.push({ a0: (q.a0 + r.a0) / 2, b: (q.b + r.b) / 2, m: q.m.concat(r.m), pair: true });
+      used.add(i); used.add(i + 1);
+    }
+    if (!strips.length) return null;
+    // a lone row (the other one outside the picture): a strip on either side of it
+    rows.forEach((r, i) => {
+      if (used.has(i)) return;
+      const off = (ROWS / 2) * p * Math.sqrt(1 + r.b * r.b);
+      for (const sg of [-1, 1]) strips.push({ a0: r.a0 + sg * off, b: r.b, m: r.m, pair: false });
+    });
+    // strip coordinates: u along the strip, v across it from the middle (pixels)
+    const geo = (st) => {
+      const s = Math.sqrt(1 + st.b * st.b);
+      st.toImg = (u, v) => { const a = (u - v * st.b) / s, c = st.a0 + (u * st.b + v) / s; return vertical ? [c, a] : [a, c]; };
+      st.u = (a, c) => (a + (c - st.a0) * st.b) / s;
+      const us = st.m.map((h) => st.u(h.a, h.c));
+      st.u0 = Math.min(...us) - 0.5 * p; st.u1 = Math.max(...us) + 0.5 * p;
+    };
+    strips.forEach(geo);
+    const at = (x, y) => { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x; };
+    // film base from the rebate (between frames and holes, and outside the holes) of whole strips;
+    // the light from the holes themselves
+    const rb = [], lt = [];
+    for (const st of strips) {
+      if (!st.pair) continue;
+      for (let u = st.u0; u < st.u1; u += 1) for (const v of [2.66, 2.74, 3.4, 3.5]) for (const sg of [-1, 1]) {
+        const i = at(...st.toImg(u, sg * v * p)); if (i >= 0) rb.push([d[i * 3], d[i * 3 + 1], d[i * 3 + 2]]);
+      }
+      for (const h of st.m) { const i = at(...(vertical ? [h.c, h.a] : [h.a, h.c])); if (i >= 0) lt.push([d[i * 3], d[i * 3 + 1], d[i * 3 + 2]]); }
+    }
+    if (rb.length < 50) return null;
+    const raw = median3(rb).map(Math.round), light = median3(lt).map(Math.round);
+    const D = raw.map((v) => -L[v]), Dlt = light.map((v) => -L[v]);
+    const baseG = (D[0] + D[1] + D[2]) / 3, rel = D.map((v, c) => v - Dlt[c]);
+    const mode = Math.min(...rel) > 1.5 ? 'slide' : rel[2] - rel[0] > 0.2 ? 'color' : 'bw';
+    const isBase = mode === 'slide' ? (g) => g > baseG - 0.3 : (g) => g < baseG + 0.07;
+    const frames = [];
+    for (const st of strips) {
+      // g(u): share of the frame band that is unexposed; the gaps between frames are all unexposed
+      const n = Math.ceil(st.u1 - st.u0), g = new Float32Array(n);
+      for (let k = 0; k < n; k++) {
+        let c = 0, t = 0;
+        for (let v = -0.46 * FH * p; v <= 0.46 * FH * p; v += 1) { const i = at(...st.toImg(st.u0 + k, v)); if (i >= 0) { t++; if (isBase(G[i])) c++; } }
+        g[k] = t ? c / t : 0;
+      }
+      const rad = Math.max(1, Math.round(0.08 * p)), gs = new Float32Array(n);
+      for (let k = 0; k < n; k++) { let s = 0, c = 0; for (let j = Math.max(0, k - rad); j <= Math.min(n - 1, k + rad); j++) { s += g[j]; c++; } gs[k] = s / c; }
+      const gAt = (u) => { const k = Math.round(u - st.u0); return k >= 0 && k < n ? gs[k] : null; };
+      const F = ADV * p, gap = (ADV - FW) * p / 2;
+      let phi = 0, bs = -1;
+      for (let f = 0; f < F; f += 0.5) {
+        let s = 0, c = 0;
+        for (let u = st.u0 + f; u < st.u1; u += F) { s += gs[Math.round(u - st.u0)]; c++; }
+        if (c && s / c > bs) { bs = s / c; phi = f; }
+      }
+      for (let gu = st.u0 + phi - F; gu < st.u1; gu += F) {
+        // each frame: settle on the clearest gaps near where the pitch puts it
+        let s0 = gu + gap, bsc = -1;
+        for (let s = gu + gap - 0.35 * p; s <= gu + gap + 0.35 * p; s += 0.5) {
+          const a = gAt(s - gap), b = gAt(s + FW * p + gap);
+          const sc = a === null && b === null ? -1 : a === null ? b : b === null ? a : (a + b) / 2;
+          if (sc > bsc) { bsc = sc; s0 = s; }
+        }
+        const s1 = s0 + FW * p, hv = (FH / 2) * p;
+        if (s0 < st.u0 - 0.3 * p || s1 > st.u1 + 0.3 * p) continue;
+        const cs = [[s0, -hv], [s1, -hv], [s0, hv], [s1, hv]].map(([u, v]) => st.toImg(u, v));
+        if (cs.some(([x, y]) => x < -0.01 * W || y < -0.01 * H || x > 1.01 * W || y > 1.01 * H)) continue;
+        // a real frame: some picture in it, and no light shining through (beyond the film's end)
+        let tot = 0, lit = 0, pic = 0;
+        for (let u = s0 + 0.05 * FW * p; u < s1 - 0.05 * FW * p; u += 2) for (let v = -0.9 * hv; v < 0.9 * hv; v += 2) {
+          const i = at(...st.toImg(u, v)); if (i < 0) continue;
+          tot++;
+          if (mode === 'slide' ? G[i] < 0.03 : G[i] < Math.min(baseG - 0.12, Dl + 0.1)) lit++;
+          else if (!isBase(G[i])) pic++;
+        }
+        if (!tot || lit > tot * 0.1 || pic < tot * 0.05) continue;
+        const xs = cs.map((q) => q[0]).sort((a, b) => a - b), ys = cs.map((q) => q[1]).sort((a, b) => a - b);
+        let x0 = Math.max(0, xs[1]), x1 = Math.min(W, xs[2]), y0 = Math.max(0, ys[1]), y1 = Math.min(H, ys[2]);
+        const ix = (x1 - x0) * 0.012, iy = (y1 - y0) * 0.012;
+        x0 += ix; x1 -= ix; y0 += iy; y1 -= iy;
+        frames.push({ c: (st.a0 + st.b * mid), u: s0, crop: { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H } });
+      }
+    }
+    if (!frames.length) return null;
+    frames.sort((q, r) => (Math.abs(q.c - r.c) > p ? q.c - r.c : q.u - r.u));
+    // the two candidate strips beside a lone row can both claim the same area: keep the first
+    const keep = [];
+    for (const f of frames) {
+      const a = f.crop;
+      if (!keep.some((k) => { const b = k.crop, ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return ix > 0 && iy > 0 && ix * iy > 0.2 * a.w * a.h; })) keep.push(f);
+    }
+    return { frames: keep.map((f) => f.crop), base: { raw, D }, light, mode, vertical, pitch: p / AL };
+  }
+
   // Everything automatic for one frame. view: the (rotated) preview image.
   // o: { linear, s (settings), mode: forced mode or null, crop: manual crop or null,
   //      base: picked base or null, roll: { [mode]: { base, slope } } shared roll values, autoWB: bool }
   function autoFrame(view, o) {
     const sm = downscale(view, 480);
-    const mode = o.mode || detectMode(sm, o.linear);
+    // o.strip: this frame was found on a strip by findFrames: { base, mode, crop (in view, or null) }
+    const st = o.strip || null;
+    const mode = o.mode || (st && st.mode) || detectMode(sm, o.linear);
     const roll = (o.roll && o.roll[mode]) || {};
     o = Object.assign({ rollBase: roll.base || null, rollSlope: roll.slope || null }, o);
-    const det = detectBase(sm, mode, o.linear);
-    const fr = detectFrame(sm, mode, o.linear, det);
-    const rebate = !!det && fr.borderBase > 0.01;
+    const det = st ? null : detectBase(sm, mode, o.linear);
+    const fr = st ? { crop: st.crop, borderBase: 1 } : detectFrame(sm, mode, o.linear, det);
+    const rebate = st ? mode !== 'slide' : !!det && fr.borderBase > 0.01;
+    const own = st ? st.base.raw : rebate ? det.raw : null;
     const crop = o.crop || fr.crop;
-    const base = mode === 'slide' ? null : o.base || o.rollBase || (rebate ? det.raw : null);
+    const base = mode === 'slide' ? null : o.base || o.rollBase || own;
     const ar = rectOf(view, crop, crop ? 0.02 : 0.06); // stay clear of edges and sprocket holes
-    const own = analyze(view, ar, mode, o.linear);
-    const an = o.rollSlope && mode !== 'bw' ? analyze(view, ar, mode, o.linear, o.rollSlope) : own;
+    const oa = analyze(view, ar, mode, o.linear);
+    const an = o.rollSlope && mode !== 'bw' ? analyze(view, ar, mode, o.linear, o.rollSlope) : oa;
     const s = Object.assign({}, o.s, { mode, linear: o.linear });
     const bal = autoBalance(sm, rectOf(sm, crop, 0.03), an, s, base, o.autoWB !== false);
-    return { mode, crop, autoCrop: fr.crop, rebate, detectedBase: rebate ? det.raw : null, base,
-      an, ownSlope: own.slope, slopeMethod: own.method, wb: bal.wb, wbOK: bal.wbOK, ev: bal.ev };
+    return { mode, crop, autoCrop: fr.crop, onStrip: !!st, rebate, detectedBase: mode === 'slide' ? null : own, base,
+      an, ownSlope: oa.slope, slopeMethod: oa.method, wb: bal.wb, wbOK: bal.wbOK, ev: bal.ev };
   }
 
   // Median per channel of several RGB triplets.
@@ -457,5 +664,5 @@
     return { w, h, bits: img.bits, data: out };
   }
 
-  G.Neg = { autoFrame, rectOf, median3, analyze, detectMode, detectBase, detectFrame, autoBalance, buildLUTs, processRect, neutralWB, transform, downscale, srgbToLin, linToSrgb };
+  G.Neg = { autoFrame, findFrames, rectOf, median3, analyze, detectMode, detectBase, detectFrame, autoBalance, buildLUTs, processRect, neutralWB, transform, downscale, srgbToLin, linToSrgb };
 })(globalThis);

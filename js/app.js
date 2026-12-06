@@ -51,7 +51,10 @@
     const roll = S.rollOn ? S.roll : null;
     const key = JSON.stringify([f.rot, f.flip, f.crop, f.mode, S.linear, f.base, roll, !f.wbPick]);
     if (f.A && f.Akey === key) return f.A;
-    f.A = Neg.autoFrame(getView(f), { linear: S.linear, s: f.s, mode: f.mode, crop: f.crop, base: f.base, roll, autoWB: !f.wbPick });
+    // a frame found on a strip: its place in the (rotated) photo
+    // a frame found on a strip: its picture is already cut out of the photo (f.strip.region)
+    const strip = f.strip && { base: f.strip.base, mode: f.strip.mode, crop: null };
+    f.A = Neg.autoFrame(getView(f), { linear: S.linear, s: f.s, mode: f.mode, crop: f.crop, base: f.base, roll, autoWB: !f.wbPick, strip });
     f.Akey = key;
     return f.A;
   }
@@ -101,6 +104,11 @@
     for (let i = 0, j = 0; j < u16.length; i += 4, j += 3) { d[i] = u16[j] >> 8; d[i + 1] = u16[j + 1] >> 8; d[i + 2] = u16[j + 2] >> 8; d[i + 3] = 255; }
     return id;
   }
+  // the part of an image inside a normalised rect
+  function cut(img, n) {
+    const r = Neg.rectOf(img, n, 0);
+    return { w: r.w, h: r.h, bits: img.bits, data: rawRect(img, r) };
+  }
   function rawRect(img, r) {
     const out = new Uint16Array(r.w * r.h * 3);
     for (let y = 0; y < r.h; y++) out.set(img.data.subarray(((r.y + y) * img.w + r.x) * 3, ((r.y + y) * img.w + r.x + r.w) * 3), y * r.w * 3);
@@ -133,13 +141,13 @@
     for (const b of $('mode').children) b.classList.toggle('active', b.dataset.mode === A.mode);
     $('modeInfo').textContent = MODE_NAME[A.mode] + (f.mode ? ' (set by you)' : '');
     $('modeAuto').style.display = f.mode ? '' : 'none';
-    $('cropInfo').textContent = f.crop ? 'set by you' : A.autoCrop ? 'frame found' : 'whole scan';
+    $('cropInfo').textContent = f.crop ? 'set by you' : f.strip ? `frame ${f.strip.n} of ${f.strip.of} on the strips` : A.autoCrop ? 'frame found' : 'whole scan';
     $('cropAuto').style.display = f.crop ? '' : 'none';
     let base = 'not needed';
     if (A.mode !== 'slide') {
       if (f.base) base = 'picked by you';
       else if (roll && roll.base && A.base) base = A.detectedBase ? 'found (roll)' : 'from other frames';
-      else if (A.base) base = 'found in border';
+      else if (A.base) base = f.strip ? 'found on the strip' : 'found in border';
       else base = 'no border: from picture';
     }
     $('baseInfo').textContent = base;
@@ -339,13 +347,21 @@
       await tick();
       try {
         const src = await decodeFile(file, PREVIEW);
-        // mode / crop / base / wbPick: null = automatic
-        const f = { id: S.nextId++, file, name: file.name, src, rot: 0, flip: false, view: null,
-          mode: null, crop: null, base: null, wbPick: null, s: Object.assign({}, DEF) };
-        S.frames.push(f);
-        document.body.classList.add('has-frames');
-        addThumb(f);
-        if (!S.cur) select(f);
+        // a photo or scan of whole strips: one entry per frame on them
+        const found = Neg.findFrames(src, S.linear);
+        const parts = found ? found.frames.map((region, k) => ({ region, base: found.base, mode: found.mode, n: k + 1, of: found.frames.length })) : [null];
+        const full = found ? await decodeFile(file, 0) : null; // each frame's preview from full resolution
+        for (const strip of parts) {
+          const fsrc = strip ? Neg.downscale(cut(full, strip.region), PREVIEW) : src;
+          const name = strip && strip.of > 1 ? file.name.replace(/(\.[^.]+)?$/, (e) => `-${strip.n}${e}`) : file.name;
+          // mode / crop / base / wbPick: null = automatic
+          const f = { id: S.nextId++, file, name, src: fsrc, strip, rot: 0, flip: false, view: null,
+            mode: null, crop: null, base: null, wbPick: null, s: Object.assign({}, DEF) };
+          S.frames.push(f);
+          document.body.classList.add('has-frames');
+          addThumb(f);
+          if (!S.cur) select(f);
+        }
       } catch (err) {
         console.error(err);
         alert(`Could not open ${file.name}: ${err.message}`);
@@ -366,7 +382,9 @@
 
   // ---------- export ----------
   async function renderFull(f, fmt) {
-    const full = Neg.transform(await decodeFile(f.file, 0), f.rot, f.flip);
+    let img = await decodeFile(f.file, 0);
+    if (f.strip) img = cut(img, f.strip.region);
+    const full = Neg.transform(img, f.rot, f.flip);
     const r = cropRect(f, full);
     const out = processFrame(f, full, r);
     if (fmt === 'tiff') return TIFF.encode16(r.w, r.h, out);

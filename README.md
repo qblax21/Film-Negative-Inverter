@@ -11,6 +11,7 @@ Open your scans, then click **Export all**. Everything else is automatic:
 
 - **Film type**: colour negative, B&W negative or slide, worked out from the scan.
 - **Crop**: the picture is found inside the scan, and the film border, sprocket holes and holder are cut off.
+- **Whole strips**: a photo of 35 mm strips on a light box (or a scan of a strip) is split into its frames. The sprocket holes give each strip's position, angle and scale, so every whole frame is found even when it is dark at the edges. Frames cut off by the edge of the photo are left out.
 - **Orange mask**: the film base is found in the border between frames and removes the mask exactly.
 - **Whole roll**: frames of the same film share their film base and dye contrasts, so colour stays consistent across the roll. Frames scanned without a border borrow the base from the others.
 - **White balance**: found from the parts of the picture that are nearly grey.
@@ -46,4 +47,4 @@ Plain HTML/CSS/JS, no build step. Serve the folder with any static server, e.g. 
 - `js/app.js`: the interface
 - `tools/synthetic-test.js`: inversion accuracy test (`node tools/synthetic-test.js`)
 - `tools/auto-test.js`: tests the fully automatic pipeline on varied simulated scans: border/no border, tungsten, dim, B&W, slide, and a shared roll
-- `tools/make-test-negative.js`, `tools/make-test-roll.js`: make simulated film scans for testing
+- `tools/make-test-negative.js`, `tools/make-test-roll.js`, `tools/make-test-strips.js`: make simulated film scans for testing (strips: a phone photo of strips on a light box, tilted, with a finger in the way)
