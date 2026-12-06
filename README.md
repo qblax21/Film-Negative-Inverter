@@ -7,13 +7,20 @@ Nothing is uploaded. All processing happens on your device.
 
 ## How to use
 
-1. **Open scans**: one frame or a whole roll. JPEG, PNG, or TIFF (8 or 16-bit; uncompressed, LZW, Deflate or PackBits).
-2. **Crop** to the picture, so the film border and sprocket holes don't throw off the colour analysis.
-3. **Pick film base** (optional, best colour): click the clear orange border between frames.
-4. **Pick grey** (optional): click something that should be neutral.
-5. Adjust Exposure, Contrast, and the other sliders. Hold **Original** (or `\`) to compare with the scan.
-6. **Copy to all** applies your settings to the whole roll. Tick **Lock colour analysis** so every frame uses the same colour analysis.
-7. **Export** or **Export all**, as JPEG, PNG, or 16-bit TIFF at full resolution.
+Open your scans, then click **Export all**. Everything else is automatic:
+
+- **Film type**: colour negative, B&W negative or slide, worked out from the scan.
+- **Crop**: the picture is found inside the scan, and the film border, sprocket holes and holder are cut off.
+- **Orange mask**: the film base is found in the border between frames and removes the mask exactly.
+- **Whole roll**: frames of the same film share their film base and dye contrasts, so colour stays consistent across the roll. Frames scanned without a border borrow the base from the others.
+- **White balance**: found from the parts of the picture that are nearly grey.
+- **Exposure**: dark frames are brightened, and highlights roll off softly instead of clipping.
+
+Open a whole roll at once and include some film border in the scans for the most accurate colour. JPEG, PNG and TIFF (8 or 16-bit; uncompressed, LZW, Deflate or PackBits) are supported. Export is JPEG, PNG or 16-bit TIFF at full resolution.
+
+Everything can be overridden, and each item has an **auto** link to go back: pick the film type, drag your own **Crop**, **Pick film base**, or **Pick grey** on something neutral. The sliders adjust on top of the automatic result. **Copy to all** copies them to every frame, and **Reset frame** goes back to fully automatic. Hold **Original** (or `\`) to compare with the scan.
+
+Under tungsten light, colour film renders scenes warm. When the film base is known, the app keeps that look, as film does; use Temperature or **Pick grey** to neutralise it.
 
 Shortcuts: ← → change frames · R rotates · C crops · Esc cancels a tool · double-click a slider to reset it.
 
@@ -37,5 +44,6 @@ Plain HTML/CSS/JS, no build step. Serve the folder with any static server, e.g. 
 - `js/pipeline.js`: the inversion maths
 - `js/tiff.js`: TIFF decoder and 16-bit TIFF writer
 - `js/app.js`: the interface
-- `tools/synthetic-test.js`: accuracy test (`node tools/synthetic-test.js`)
-- `tools/make-test-negative.js`: makes a simulated negative scan for testing
+- `tools/synthetic-test.js`: inversion accuracy test (`node tools/synthetic-test.js`)
+- `tools/auto-test.js`: tests the fully automatic pipeline on varied simulated scans: border/no border, tungsten, dim, B&W, slide, and a shared roll
+- `tools/make-test-negative.js`, `tools/make-test-roll.js`: make simulated film scans for testing

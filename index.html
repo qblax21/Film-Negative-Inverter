@@ -47,12 +47,9 @@
       <h2>Drop film scans here</h2>
       <p>JPEG, PNG or TIFF (8 or 16-bit) from a scanner or a camera scan.<br>
       Everything runs on your device — nothing is uploaded.</p>
-      <ol>
-        <li>Open one or a whole roll of scans.</li>
-        <li><b>Crop</b> to the picture so borders and sprocket holes don't fool the colour analysis.</li>
-        <li>Optional: <b>Pick film base</b> on the clear orange border for the most accurate colour.</li>
-        <li>Fine-tune, then <b>Copy to all</b> and <b>Export all</b>.</li>
-      </ol>
+      <p>Everything is automatic: film type, cropping, the orange mask, colour and exposure.<br>
+      Open a whole roll at once for the most consistent colour, then <b>Export all</b>.</p>
+      <p class="small">Tip: scans that include some film border between frames give the most accurate colour.</p>
     </div>
   </section>
 
@@ -63,20 +60,29 @@
         <button data-mode="bw">B&amp;W neg</button>
         <button data-mode="slide">Slide</button>
       </div>
-      <label class="check"><input type="checkbox" id="linear"> Linear (RAW) scan</label>
     </div>
     <canvas id="hist" width="256" height="80"></canvas>
-    <div class="group">
-      <div class="row"><span>Film base</span><span id="baseInfo">auto</span><button id="baseClear" class="link">reset</button></div>
-      <div class="row"><span>Grey balance</span><span id="wbInfo">auto</span><button id="wbClear" class="link">reset</button></div>
+    <div class="group auto">
+      <div class="row"><span>Film type</span><b id="modeInfo"></b><button id="modeAuto" class="link">auto</button></div>
+      <div class="row"><span>Crop</span><b id="cropInfo"></b><button id="cropAuto" class="link">auto</button></div>
+      <div class="row"><span>Film base</span><b id="baseInfo"></b><button id="baseAuto" class="link">auto</button></div>
+      <div class="row"><span>White balance</span><b id="wbInfo"></b><button id="wbAuto" class="link">auto</button></div>
+      <div class="row"><span>Exposure</span><b id="expInfo"></b></div>
+      <label class="check"><input type="checkbox" id="roll" checked> Same roll: share film base and colour between frames</label>
     </div>
-    <div id="sliders" class="group"></div>
     <div class="group">
-      <label class="check"><input type="checkbox" id="lock"> Lock colour analysis to this frame (consistent roll)</label>
+      <p class="small" style="margin:0 0 6px">Adjustments on top of the automatic result:</p>
+      <div id="sliders"></div>
+    </div>
+    <div class="group">
       <div class="btnrow">
-        <button id="reset" class="btn">Reset frame</button>
-        <button id="copyAll" class="btn">Copy to all</button>
+        <button id="reset" class="btn" title="Back to fully automatic">Reset frame</button>
+        <button id="copyAll" class="btn" title="Copy these adjustments to every frame">Copy to all</button>
       </div>
+      <details class="small adv">
+        <summary>Advanced</summary>
+        <label class="check"><input type="checkbox" id="linear"> Linear (RAW) scan, e.g. VueScan raw TIFF</label>
+      </details>
     </div>
     <p class="small">Double-click a slider to reset it. ← → change frames.</p>
   </aside>

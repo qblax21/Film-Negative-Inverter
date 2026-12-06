@@ -3,7 +3,8 @@
   const { Neg, TIFF } = globalThis;
   const $ = (id) => document.getElementById(id);
   const PREVIEW = 2000;
-  const DEF = { mode: 'color', linear: false, exposure: 0, contrast: 0, punch: 0.15, black: 0, white: 0, temp: 0, tint: 0, sat: 1 };
+  // Sliders are adjustments on top of the automatic result (0 = fully automatic).
+  const DEF = { exposure: 0, contrast: 0, punch: 0.15, black: 0, white: 0, temp: 0, tint: 0, sat: 1 };
   const SLIDERS = [
     ['exposure', 'Exposure', -3, 3, 0.05, (v) => (v > 0 ? '+' : '') + v.toFixed(2) + ' EV'],
     ['contrast', 'Contrast', -1, 1, 0.02, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
@@ -14,12 +15,15 @@
     ['tint', 'Tint', -1, 1, 0.01, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
     ['sat', 'Saturation', 0, 2, 0.01, (v) => Math.round(v * 100) + '%'],
   ];
+  const MODE_NAME = { color: 'colour negative', bw: 'B&W negative', slide: 'slide' };
 
-  const S = { frames: [], cur: null, tool: null, compare: false, lock: null, nextId: 1 };
+  // S.roll: film base and dye contrasts shared by every frame of the same film type
+  const S = { frames: [], cur: null, tool: null, compare: false, linear: false, rollOn: true, roll: {}, nextId: 1 };
   const view = $('view'), overlay = $('overlay'), vctx = view.getContext('2d'), octx = overlay.getContext('2d');
 
   const status = (t) => { $('status').textContent = t || ''; };
   const fmtName = (f, ext) => f.name.replace(/\.[^.]+$/, '') + '_positive.' + ext;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
 
   // ---------- decoding ----------
   const isTiff = (file) => /\.tiff?$/i.test(file.name) || file.type === 'image/tiff';
@@ -41,29 +45,57 @@
     return { w, h, bits: 8, data };
   }
 
-  // ---------- frame helpers ----------
+  // ---------- the automatic result for a frame ----------
   function getView(f) { if (!f.view) f.view = Neg.transform(f.src, f.rot, f.flip); return f.view; }
-  function cropRect(f, img) {
-    const W = img.w, H = img.h, c = f.crop;
-    if (!c) return { x: 0, y: 0, w: W, h: H };
-    const x = Math.max(0, Math.round(c.x * W)), y = Math.max(0, Math.round(c.y * H));
-    return { x, y, w: Math.max(1, Math.min(W - x, Math.round(c.w * W))), h: Math.max(1, Math.min(H - y, Math.round(c.h * H))) };
+  function auto(f) {
+    const roll = S.rollOn ? S.roll : null;
+    const key = JSON.stringify([f.rot, f.flip, f.crop, f.mode, S.linear, f.base, roll, !f.wbPick]);
+    if (f.A && f.Akey === key) return f.A;
+    f.A = Neg.autoFrame(getView(f), { linear: S.linear, s: f.s, mode: f.mode, crop: f.crop, base: f.base, roll, autoWB: !f.wbPick });
+    f.Akey = key;
+    return f.A;
   }
-  function analysis(f) {
-    if (S.lock && S.lock.mode === f.s.mode && S.lock.linear === f.s.linear) return S.lock;
-    const key = [f.rot, f.flip, JSON.stringify(f.crop), f.s.mode, f.s.linear].join('|');
-    if (f.an && f.anKey === key) return f.an;
-    const v = getView(f), r = cropRect(f, v);
-    const ins = f.crop ? 0.02 : 0.06; // stay clear of borders and sprocket holes
-    const a = { x: r.x + Math.round(r.w * ins), y: r.y + Math.round(r.h * ins), w: Math.max(1, Math.round(r.w * (1 - 2 * ins))), h: Math.max(1, Math.round(r.h * (1 - 2 * ins))) };
-    f.an = Neg.analyze(v, a, f.s.mode, f.s.linear);
-    f.anKey = key;
-    return f.an;
+  const cropOf = (f) => f.crop || auto(f).crop;
+  function cropRect(f, img) { return Neg.rectOf(img, cropOf(f), 0); }
+  function effective(f) {
+    const A = auto(f);
+    const s = Object.assign({}, f.s, { mode: A.mode, linear: S.linear, exposure: f.s.exposure + A.ev });
+    return { A, s, wb: f.wbPick || A.wb };
   }
   function processFrame(f, img, rect) {
-    const luts = Neg.buildLUTs(analysis(f), f.s, f.base, f.wb);
-    return Neg.processRect(img, rect, luts, f.s.mode, f.s.sat);
+    const { A, s, wb } = effective(f);
+    return Neg.processRect(img, rect, Neg.buildLUTs(A.an, s, A.base, wb), A.mode, s.sat);
   }
+
+  // Share the film base and dye contrasts across the roll (per film type). A base picked by
+  // hand on any frame wins over detected ones.
+  function updateRoll() {
+    const by = {};
+    for (const f of S.frames) {
+      const A = auto(f), g = by[A.mode] || (by[A.mode] = { picked: [], bases: [], slopes: [] });
+      if (f.base) g.picked.push(f.base);
+      else if (A.detectedBase) g.bases.push(A.detectedBase);
+      if (A.slopeMethod === 'texture') g.slopes.push(A.ownSlope);
+    }
+    const roll = {};
+    for (const [mode, g] of Object.entries(by)) {
+      const bases = g.picked.length ? g.picked : g.bases;
+      roll[mode] = {
+        base: bases.length ? Neg.median3(bases).map(Math.round) : null,
+        slope: mode !== 'bw' && g.slopes.length >= 2 ? Neg.median3(g.slopes).map((v) => +v.toFixed(4)) : null,
+      };
+    }
+    const changed = JSON.stringify(roll) !== JSON.stringify(S.roll);
+    S.roll = roll;
+    return changed;
+  }
+  async function refreshAll() {
+    if (S.rollOn && updateRoll()) {
+      for (const f of S.frames) { updateThumb(f, null); await tick(); }
+    }
+    render();
+  }
+
   function to8(u16, w, h) {
     const id = new ImageData(w, h), d = id.data;
     for (let i = 0, j = 0; j < u16.length; i += 4, j += 3) { d[i] = u16[j] >> 8; d[i + 1] = u16[j + 1] >> 8; d[i + 2] = u16[j + 2] >> 8; d[i + 3] = 255; }
@@ -91,8 +123,31 @@
     drawHist(id);
     drawOverlay();
     updateThumb(f, S.tool === 'crop' || S.tool === 'base' || S.compare ? null : view);
-    $('baseInfo').textContent = f.base ? 'picked' : 'auto';
-    $('wbInfo').textContent = f.wb.some((x) => x) ? 'picked' : 'auto';
+    syncInfo();
+  }
+
+  function syncInfo() {
+    const f = S.cur;
+    if (!f) return;
+    const A = auto(f), roll = S.rollOn && S.roll[A.mode];
+    for (const b of $('mode').children) b.classList.toggle('active', b.dataset.mode === A.mode);
+    $('modeInfo').textContent = MODE_NAME[A.mode] + (f.mode ? ' (set by you)' : '');
+    $('modeAuto').style.display = f.mode ? '' : 'none';
+    $('cropInfo').textContent = f.crop ? 'set by you' : A.autoCrop ? 'frame found' : 'whole scan';
+    $('cropAuto').style.display = f.crop ? '' : 'none';
+    let base = 'not needed';
+    if (A.mode !== 'slide') {
+      if (f.base) base = 'picked by you';
+      else if (roll && roll.base && A.base) base = A.detectedBase ? 'found (roll)' : 'from other frames';
+      else if (A.base) base = 'found in border';
+      else base = 'no border: from picture';
+    }
+    $('baseInfo').textContent = base;
+    $('baseAuto').style.display = f.base ? '' : 'none';
+    $('wbInfo').textContent = A.mode === 'bw' ? 'not needed' : f.wbPick ? 'picked by you' : A.wbOK ? 'automatic' : 'film balance';
+    $('wbAuto').style.display = f.wbPick ? '' : 'none';
+    $('expInfo').textContent = (A.ev > 0.01 ? '+' + A.ev.toFixed(1) + ' EV' : '0 EV') + ' auto';
+    for (const d of $('sliders').children) d.style.display = A.mode === 'bw' && ['temp', 'tint', 'sat'].includes(d.dataset.key) ? 'none' : '';
   }
 
   function fit() {
@@ -147,9 +202,8 @@
       const v = getView(f), r = cropRect(f, v);
       const small = Neg.downscale({ w: r.w, h: r.h, data: rawRect(v, r) }, 240);
       const tmp = document.createElement('canvas'); tmp.width = small.w; tmp.height = small.h;
-      // same analysis as the main view, so the thumbnail matches it
-      const luts = Neg.buildLUTs(analysis(f), f.s, f.base, f.wb);
-      tmp.getContext('2d').putImageData(to8(Neg.processRect(small, { x: 0, y: 0, w: small.w, h: small.h }, luts, f.s.mode, f.s.sat), small.w, small.h), 0, 0);
+      const { A, s, wb } = effective(f); // same numbers as the main view
+      tmp.getContext('2d').putImageData(to8(Neg.processRect(small, { x: 0, y: 0, w: small.w, h: small.h }, Neg.buildLUTs(A.an, s, A.base, wb), A.mode, s.sat), small.w, small.h), 0, 0);
       src = tmp;
     }
     const k = 240 / Math.max(src.width, src.height);
@@ -174,9 +228,9 @@
     const i = S.frames.indexOf(f);
     S.frames.splice(i, 1);
     f.thumb.remove();
-    if (S.lock && S.lock.frame === f) { S.lock = null; $('lock').checked = false; }
     if (S.cur === f) select(S.frames[Math.min(i, S.frames.length - 1)] || null);
     refreshButtons();
+    refreshAll();
   }
 
   // ---------- selection & controls ----------
@@ -184,7 +238,7 @@
     S.cur = f;
     for (const g of S.frames) g.thumb.classList.toggle('sel', g === f);
     setTool(null);
-    syncControls();
+    syncSliders();
     if (f) { f.thumb.scrollIntoView({ block: 'nearest', inline: 'nearest' }); render(); }
     else { vctx.clearRect(0, 0, view.width, view.height); octx.clearRect(0, 0, view.width, view.height); }
   }
@@ -204,24 +258,18 @@
       box.appendChild(d);
     }
   }
-
-  function syncControls() {
+  function syncSliders() {
     const s = S.cur ? S.cur.s : DEF;
-    for (const d of $('sliders').children) {
-      d.sync(s);
-      const colorOnly = ['temp', 'tint', 'sat'].includes(d.dataset.key);
-      d.style.display = s.mode === 'bw' && colorOnly ? 'none' : '';
-    }
-    for (const b of $('mode').children) b.classList.toggle('active', b.dataset.mode === s.mode);
-    $('linear').checked = s.linear;
-    $('lock').checked = !!S.lock;
+    for (const d of $('sliders').children) d.sync(s);
+    $('linear').checked = S.linear;
+    $('roll').checked = S.rollOn;
   }
 
   function setTool(t) {
     S.tool = S.tool === t ? null : t;
     for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('active', b.dataset.tool === S.tool);
     const hints = {
-      crop: 'Drag a box around the picture. Double-click to clear. Click Crop again when done.',
+      crop: 'Drag a box around the picture. Double-click to go back to automatic. Click Crop again when done.',
       base: 'Click the clear (unexposed) film border, e.g. between frames.',
       neutral: 'Click something that should be neutral grey or white.',
     };
@@ -260,11 +308,13 @@
     if (S.tool === 'base') {
       f.base = sample(v, p[0], p[1], Math.max(2, Math.round(v.w / 300)));
       f.basePt = p;
-      status('Film base set');
+      status('Film base set for the roll');
       setTool(null);
+      refreshAll();
     } else if (S.tool === 'neutral') {
-      f.wb = Neg.neutralWB(analysis(f), f.s, f.base, sample(v, p[0], p[1], Math.max(1, Math.round(v.w / 400))));
-      f.s.temp = 0; f.s.tint = 0; syncControls();
+      const { A, s } = effective(f);
+      f.wbPick = Neg.neutralWB(A.an, s, A.base, sample(v, p[0], p[1], Math.max(1, Math.round(v.w / 400))));
+      f.s.temp = 0; f.s.tint = 0; syncSliders();
       status('Grey balance set');
       setTool(null);
     }
@@ -286,10 +336,12 @@
     let i = 0;
     for (const file of files) {
       status(`Loading ${++i}/${files.length}: ${file.name}`);
+      await tick();
       try {
         const src = await decodeFile(file, PREVIEW);
-        const f = { id: S.nextId++, file, name: file.name, src, rot: 0, flip: false, view: null, crop: null,
-          s: Object.assign({}, S.cur ? S.cur.s : DEF), base: S.cur ? S.cur.base : null, wb: [0, 0, 0], an: null };
+        // mode / crop / base / wbPick: null = automatic
+        const f = { id: S.nextId++, file, name: file.name, src, rot: 0, flip: false, view: null,
+          mode: null, crop: null, base: null, wbPick: null, s: Object.assign({}, DEF) };
         S.frames.push(f);
         document.body.classList.add('has-frames');
         addThumb(f);
@@ -299,6 +351,9 @@
         alert(`Could not open ${file.name}: ${err.message}`);
       }
     }
+    status('Matching the roll…');
+    await tick();
+    await refreshAll();
     status(`${S.frames.length} frame${S.frames.length === 1 ? '' : 's'}`);
     refreshButtons();
   }
@@ -362,23 +417,31 @@
 
   // ---------- wiring ----------
   buildSliders();
-  syncControls();
+  syncSliders();
   $('fileInput').onchange = (e) => { openFiles(e.target.files); e.target.value = ''; };
-  for (const b of $('mode').children) b.onclick = () => { if (S.cur) { S.cur.s.mode = b.dataset.mode; syncControls(); render(); } };
-  $('linear').onchange = () => { if (S.cur) { S.cur.s.linear = $('linear').checked; render(); } };
-  $('baseClear').onclick = () => { if (S.cur) { S.cur.base = null; render(); } };
-  $('wbClear').onclick = () => { if (S.cur) { S.cur.wb = [0, 0, 0]; render(); } };
-  $('reset').onclick = () => { const f = S.cur; if (!f) return; f.s = Object.assign({}, DEF, { mode: f.s.mode, linear: f.s.linear }); f.base = null; f.wb = [0, 0, 0]; syncControls(); render(); };
+  for (const b of $('mode').children) b.onclick = () => { if (S.cur) { S.cur.mode = b.dataset.mode; refreshAll(); } };
+  $('modeAuto').onclick = () => { if (S.cur) { S.cur.mode = null; refreshAll(); } };
+  $('cropAuto').onclick = () => { if (S.cur) { S.cur.crop = null; render(); } };
+  $('baseAuto').onclick = () => { if (S.cur) { S.cur.base = null; S.cur.basePt = null; refreshAll(); } };
+  $('wbAuto').onclick = () => { if (S.cur) { S.cur.wbPick = null; render(); } };
+  $('linear').onchange = () => {
+    S.linear = $('linear').checked;
+    for (const f of S.frames) f.A = null;
+    S.roll = {};
+    refreshAll();
+  };
+  $('roll').onchange = () => { S.rollOn = $('roll').checked; S.roll = {}; for (const f of S.frames) updateThumb(f, null); refreshAll(); };
+  $('reset').onclick = () => {
+    const f = S.cur; if (!f) return;
+    Object.assign(f, { s: Object.assign({}, DEF), mode: null, crop: null, base: null, basePt: null, wbPick: null });
+    syncSliders(); refreshAll();
+  };
   $('copyAll').onclick = () => {
     const c = S.cur; if (!c) return;
-    for (const f of S.frames) if (f !== c) { f.s = Object.assign({}, c.s); f.base = c.base; f.wb = c.wb.slice(); updateThumb(f, null); }
-    status('Settings copied to all frames');
-  };
-  $('lock').onchange = () => {
-    if ($('lock').checked && S.cur) { const a = analysis(S.cur); S.lock = Object.assign({}, a, { frame: S.cur }); }
-    else S.lock = null;
-    for (const f of S.frames) if (f !== S.cur) updateThumb(f, null);
-    render();
+    for (const f of S.frames) if (f !== c) { f.s = Object.assign({}, c.s); f.wbPick = c.wbPick && c.wbPick.slice(); if (c.mode) f.mode = c.mode; }
+    status('Adjustments copied to all frames');
+    for (const f of S.frames) updateThumb(f, null);
+    refreshAll();
   };
   for (const b of document.querySelectorAll('[data-tool]')) b.onclick = () => setTool(b.dataset.tool);
   for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => {
@@ -409,6 +472,6 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); openFiles(e.dataTransfer.files); });
 
-  S.drawNow = draw; S.analysis = analysis; S.renderFull = renderFull;
+  S.drawNow = draw; S.auto = auto; S.renderFull = renderFull; S.effective = effective;
   globalThis.__app = S; // for debugging and tests in the console
 })();

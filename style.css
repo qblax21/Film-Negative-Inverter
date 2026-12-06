@@ -46,6 +46,12 @@ body:not(.has-frames) #toolbar, body:not(.has-frames) #canvasWrap { visibility:h
 #hist { width:100%; height:80px; background:#111; border-radius:4px; margin-top:10px; display:block; }
 .row { display:flex; align-items:center; gap:6px; font-size:13px; margin:4px 0; }
 .row span:first-child { flex:1; color:var(--dim); }
+.auto .row b { font-weight:500; text-align:right; }
+.auto .row span:first-child { flex:none; width:96px; }
+.auto .row b { flex:1; }
+body:not(.has-frames) .auto button { display:none; }
+.adv { margin-top:10px; }
+.adv summary { cursor:pointer; }
 .slider { margin:6px 0 10px; }
 .slider .lab { display:flex; justify-content:space-between; font-size:13px; color:var(--dim); }
 .slider .lab b { color:var(--text); font-weight:500; font-variant-numeric:tabular-nums; }
