@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Negative Inverter</title>
+<meta name="description" content="Invert film negative scans in your browser. Physically based, removes the orange mask, 16-bit TIFF in and out. Nothing is uploaded.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='6' width='26' height='20' rx='2' fill='%23c8742c'/%3E%3Crect x='8' y='10' width='16' height='12' fill='%23222'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Film Negative Inverter</h1>
+  <label class="btn primary">Open scans<input id="fileInput" type="file" accept="image/*,.tif,.tiff" multiple hidden></label>
+  <span id="status"></span>
+  <span class="spacer"></span>
+  <select id="fmt" title="Export format">
+    <option value="jpeg">JPEG</option>
+    <option value="png">PNG (8-bit)</option>
+    <option value="tiff">TIFF (16-bit)</option>
+  </select>
+  <button id="exportOne" class="btn" disabled>Export</button>
+  <button id="exportAll" class="btn" disabled>Export all</button>
+</header>
+
+<main>
+  <aside id="strip"></aside>
+
+  <section id="stage">
+    <div id="toolbar">
+      <button data-act="rotL" title="Rotate left">⟲</button>
+      <button data-act="rotR" title="Rotate right (R)">⟳</button>
+      <button data-act="flip" title="Mirror (scanned from the wrong side)">⇋</button>
+      <span class="sep"></span>
+      <button data-tool="crop" title="Crop: drag a box around the picture (C)">Crop</button>
+      <button data-tool="base" title="Click the clear film border between frames">Pick film base</button>
+      <button data-tool="neutral" title="Click something that should be grey or white">Pick grey</button>
+      <span class="sep"></span>
+      <button id="compare" title="Hold to see the original scan (\)">Original</button>
+    </div>
+    <div id="canvasWrap">
+      <canvas id="view"></canvas>
+      <canvas id="overlay"></canvas>
+      <div id="hint"></div>
+    </div>
+    <div id="empty">
+      <h2>Drop film scans here</h2>
+      <p>JPEG, PNG or TIFF (8 or 16-bit) from a scanner or a camera scan.<br>
+      Everything runs on your device — nothing is uploaded.</p>
+      <ol>
+        <li>Open one or a whole roll of scans.</li>
+        <li><b>Crop</b> to the picture so borders and sprocket holes don't fool the colour analysis.</li>
+        <li>Optional: <b>Pick film base</b> on the clear orange border for the most accurate colour.</li>
+        <li>Fine-tune, then <b>Copy to all</b> and <b>Export all</b>.</li>
+      </ol>
+    </div>
+  </section>
+
+  <aside id="panel">
+    <div class="group">
+      <div class="seg" id="mode">
+        <button data-mode="color">Colour neg</button>
+        <button data-mode="bw">B&amp;W neg</button>
+        <button data-mode="slide">Slide</button>
+      </div>
+      <label class="check"><input type="checkbox" id="linear"> Linear (RAW) scan</label>
+    </div>
+    <canvas id="hist" width="256" height="80"></canvas>
+    <div class="group">
+      <div class="row"><span>Film base</span><span id="baseInfo">auto</span><button id="baseClear" class="link">reset</button></div>
+      <div class="row"><span>Grey balance</span><span id="wbInfo">auto</span><button id="wbClear" class="link">reset</button></div>
+    </div>
+    <div id="sliders" class="group"></div>
+    <div class="group">
+      <label class="check"><input type="checkbox" id="lock"> Lock colour analysis to this frame (consistent roll)</label>
+      <div class="btnrow">
+        <button id="reset" class="btn">Reset frame</button>
+        <button id="copyAll" class="btn">Copy to all</button>
+      </div>
+    </div>
+    <p class="small">Double-click a slider to reset it. ← → change frames.</p>
+  </aside>
+</main>
+
+<div id="dropShade">Drop to open</div>
+
+<script src="js/tiff.js"></script>
+<script src="js/pipeline.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
