@@ -7,7 +7,7 @@ Nothing is uploaded. All processing happens on your device.
 
 ## How to use
 
-Open your scans, then click **Export all**. Everything else is automatic:
+Open your scans (**+**, or the box icon for PhotoVault), then **Export → Save all**. Everything else is automatic:
 
 - **Film type**: colour negative, B&W negative or slide, worked out from the scan.
 - **Crop**: the picture is found inside the scan, and the film border, sprocket holes and holder are cut off.
@@ -19,11 +19,15 @@ Open your scans, then click **Export all**. Everything else is automatic:
 
 Open a whole roll at once and include some film border in the scans for the most accurate colour. JPEG, PNG and TIFF (8 or 16-bit; uncompressed, LZW, Deflate or PackBits) are supported. Export is JPEG, PNG or 16-bit TIFF at full resolution.
 
-Everything can be overridden, and each item has an **auto** link to go back: pick the film type, drag your own **Crop**, **Pick film base**, or **Pick grey** on something neutral. The sliders adjust on top of the automatic result. **Copy to all** copies them to every frame, and **Reset frame** goes back to fully automatic. Hold **Original** (or `\`) to compare with the scan.
+The screen works like a phone photo editor: the picture on top, a strip of all your pictures (or swipe left and right), and tool tabs at the bottom (**Auto, Crop, Light, Colour, Film, Export**). Tap a tab to open its tools and tap it again to hide them. On a wide screen the tools stay open on the right.
+
+Everything can be overridden, and the Auto tab has an **auto** link for each item to go back. In **Crop**, drag the corners or edges, or drag inside the box to move it. You can also lock the shape (3:2, 5:4, 1:1), rotate or mirror. **Auto crop** (or a double-tap) goes back to the automatic crop. If the automatic crop got it wrong, draw a rough box around the frame and tap **Snap to frame**: the app finds the frame edges inside your box. **Pick film base** (Film tab) and **Pick something grey** (Colour tab) are there too. The sliders adjust on top of the automatic result. **Copy to all** copies them to every picture, and **Reset picture** goes back to fully automatic. Hold the compare button (or `\`) to see the scan.
+
+**PhotoVault**: the box icon opens negatives straight from PhotoVault (the home photo backup, over Tailscale), and **Export → To vault** saves the positives back into the chosen person's photos. The vault address can be changed at the bottom of the picker.
 
 Under tungsten light, colour film renders scenes warm. When the film base is known, the app keeps that look, as film does; use Temperature or **Pick grey** to neutralise it.
 
-Shortcuts: ← → change frames · R rotates · C crops · Esc cancels a tool · double-click a slider to reset it.
+Shortcuts: ← → change pictures · R rotates · C crops · Esc closes a tool · double-click (or double-tap) a slider to reset it.
 
 ## How the inversion works
 

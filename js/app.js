@@ -6,19 +6,19 @@
   // Sliders are adjustments on top of the automatic result (0 = fully automatic).
   const DEF = { exposure: 0, contrast: 0, punch: 0.15, black: 0, white: 0, temp: 0, tint: 0, sat: 1 };
   const SLIDERS = [
-    ['exposure', 'Exposure', -3, 3, 0.05, (v) => (v > 0 ? '+' : '') + v.toFixed(2) + ' EV'],
-    ['contrast', 'Contrast', -1, 1, 0.02, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
-    ['punch', 'Print curve', 0, 1, 0.01, (v) => Math.round(v * 100)],
-    ['black', 'Black point', -0.2, 0.3, 0.005, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
-    ['white', 'White point', -0.2, 0.3, 0.005, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
-    ['temp', 'Temperature', -1, 1, 0.01, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
-    ['tint', 'Tint', -1, 1, 0.01, (v) => (v > 0 ? '+' : '') + Math.round(v * 100)],
-    ['sat', 'Saturation', 0, 2, 0.01, (v) => Math.round(v * 100) + '%'],
+    ['exposure', 'Exposure', -3, 3, 0.05, (v) => (v > 0 ? '+' : '') + v.toFixed(2) + ' EV', 'Light'],
+    ['contrast', 'Contrast', -1, 1, 0.02, (v) => (v > 0 ? '+' : '') + Math.round(v * 100), 'Light'],
+    ['punch', 'Print curve', 0, 1, 0.01, (v) => Math.round(v * 100), 'Light'],
+    ['black', 'Blacks', -0.2, 0.3, 0.005, (v) => (v > 0 ? '+' : '') + Math.round(v * 100), 'Light'],
+    ['white', 'Whites', -0.2, 0.3, 0.005, (v) => (v > 0 ? '+' : '') + Math.round(v * 100), 'Light'],
+    ['temp', 'Temperature', -1, 1, 0.01, (v) => (v > 0 ? '+' : '') + Math.round(v * 100), 'Color'],
+    ['tint', 'Tint', -1, 1, 0.01, (v) => (v > 0 ? '+' : '') + Math.round(v * 100), 'Color'],
+    ['sat', 'Saturation', 0, 2, 0.01, (v) => Math.round(v * 100) + '%', 'Color'],
   ];
   const MODE_NAME = { color: 'colour negative', bw: 'B&W negative', slide: 'slide' };
 
   // S.roll: film base and dye contrasts shared by every frame of the same film type
-  const S = { frames: [], cur: null, tool: null, compare: false, linear: false, rollOn: true, roll: {}, nextId: 1 };
+  const S = { frames: [], cur: null, tool: null, tab: null, sheet: false, aspect: null, compare: false, linear: false, rollOn: true, roll: {}, nextId: 1 };
   const view = $('view'), overlay = $('overlay'), vctx = view.getContext('2d'), octx = overlay.getContext('2d');
 
   const status = (t) => { $('status').textContent = t || ''; };
@@ -152,14 +152,17 @@
     }
     $('baseInfo').textContent = base;
     $('baseAuto').style.display = f.base ? '' : 'none';
-    $('wbInfo').textContent = A.mode === 'bw' ? 'not needed' : f.wbPick ? 'picked by you' : A.wbOK ? 'automatic' : 'film balance';
+    $('wbInfo').textContent = $('wbInfo2').textContent = A.mode === 'bw' ? 'not needed' : f.wbPick ? 'picked by you' : A.wbOK ? 'automatic' : 'film balance';
     $('wbAuto').style.display = f.wbPick ? '' : 'none';
     $('expInfo').textContent = (A.ev > 0.01 ? '+' + A.ev.toFixed(1) + ' EV' : '0 EV') + ' auto';
-    for (const d of $('sliders').children) d.style.display = A.mode === 'bw' && ['temp', 'tint', 'sat'].includes(d.dataset.key) ? 'none' : '';
+    document.body.classList.toggle('bw', A.mode === 'bw');
+    const i = S.frames.indexOf(f);
+    $('frameName').textContent = f.name;
+    $('counter').textContent = S.frames.length > 1 ? `${i + 1} / ${S.frames.length}` : '';
   }
 
   function fit() {
-    const wrap = $('canvasWrap'), pad = 24;
+    const wrap = $('canvasWrap'), pad = wide() ? 24 : 8;
     const k = Math.min((wrap.clientWidth - pad) / view.width, (wrap.clientHeight - pad) / view.height);
     const w = Math.max(1, view.width * k) + 'px', h = Math.max(1, view.height * k) + 'px';
     view.style.width = overlay.style.width = w; view.style.height = overlay.style.height = h;
@@ -183,22 +186,42 @@
     x.globalCompositeOperation = 'source-over';
   }
 
+  // image pixels per screen pixel on the overlay
+  const pxScale = () => overlay.width / Math.max(1, overlay.getBoundingClientRect().width);
   function drawOverlay() {
     const f = S.cur;
     octx.clearRect(0, 0, overlay.width, overlay.height);
     if (!f) return;
-    const v = getView(f);
+    const v = getView(f), k = pxScale();
     if (S.tool === 'crop') {
-      const r = drag ? dragRect() : cropRect(f, v);
-      octx.fillStyle = 'rgba(0,0,0,0.55)';
+      const r = drag && drag.rect ? drag.rect : cropRect(f, v);
+      octx.fillStyle = 'rgba(0,0,0,0.6)';
       octx.fillRect(0, 0, overlay.width, overlay.height);
       octx.clearRect(r.x, r.y, r.w, r.h);
-      octx.strokeStyle = '#fff'; octx.lineWidth = Math.max(1, overlay.width / 700);
+      // thirds
+      octx.strokeStyle = 'rgba(255,255,255,0.35)'; octx.lineWidth = k;
+      octx.beginPath();
+      for (const t of [1 / 3, 2 / 3]) {
+        octx.moveTo(r.x + r.w * t, r.y); octx.lineTo(r.x + r.w * t, r.y + r.h);
+        octx.moveTo(r.x, r.y + r.h * t); octx.lineTo(r.x + r.w, r.y + r.h * t);
+      }
+      octx.stroke();
+      octx.strokeStyle = '#fff'; octx.lineWidth = 1.5 * k;
       octx.strokeRect(r.x, r.y, r.w, r.h);
+      // corner and edge handles
+      const L = Math.min(22 * k, r.w / 3, r.h / 3), t = 4 * k;
+      octx.fillStyle = '#fff';
+      for (const [cx, cy, sx, sy] of [[r.x, r.y, 1, 1], [r.x + r.w, r.y, -1, 1], [r.x, r.y + r.h, 1, -1], [r.x + r.w, r.y + r.h, -1, -1]]) {
+        octx.fillRect(sx > 0 ? cx - t / 2 : cx - L, sy > 0 ? cy - t / 2 : cy - t / 2, L + t / 2, t);
+        octx.fillRect(cx - t / 2, sy > 0 ? cy - t / 2 : cy - L, t, L + t / 2);
+      }
+      for (const [cx, cy, hz] of [[r.x + r.w / 2, r.y, 1], [r.x + r.w / 2, r.y + r.h, 1], [r.x, r.y + r.h / 2, 0], [r.x + r.w, r.y + r.h / 2, 0]]) {
+        if (hz) octx.fillRect(cx - L / 2, cy - t / 2, L, t); else octx.fillRect(cx - t / 2, cy - L / 2, t, L);
+      }
     }
     if (S.tool === 'base' && f.base && f.basePt) {
-      octx.strokeStyle = '#fff'; octx.lineWidth = Math.max(1, overlay.width / 500);
-      octx.beginPath(); octx.arc(f.basePt[0], f.basePt[1], overlay.width / 80, 0, 7); octx.stroke();
+      octx.strokeStyle = '#fff'; octx.lineWidth = 2 * k;
+      octx.beginPath(); octx.arc(f.basePt[0], f.basePt[1], 12 * k, 0, 7); octx.stroke();
     }
   }
 
@@ -247,43 +270,80 @@
     for (const g of S.frames) g.thumb.classList.toggle('sel', g === f);
     setTool(null);
     syncSliders();
-    if (f) { f.thumb.scrollIntoView({ block: 'nearest', inline: 'nearest' }); render(); }
-    else { vctx.clearRect(0, 0, view.width, view.height); octx.clearRect(0, 0, view.width, view.height); }
+    if (f) { f.thumb.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); render(); }
+    else { vctx.clearRect(0, 0, view.width, view.height); octx.clearRect(0, 0, view.width, view.height); $('frameName').textContent = 'Film Negative Inverter'; $('counter').textContent = ''; }
+    refreshButtons();
+  }
+  function step(d) {
+    const i = S.frames.indexOf(S.cur) + d;
+    if (i >= 0 && i < S.frames.length) { select(S.frames[i]); return true; }
+    return false;
   }
 
   function buildSliders() {
-    const box = $('sliders');
-    for (const [key, label, min, max, step, fmt] of SLIDERS) {
+    for (const [key, label, min, max, stepv, fmt, group] of SLIDERS) {
       const d = document.createElement('div');
       d.className = 'slider';
-      d.innerHTML = `<div class="lab"><span>${label}</span><b></b></div><input type="range" min="${min}" max="${max}" step="${step}">`;
+      d.innerHTML = `<div class="lab"><span>${label}</span><b></b></div><input type="range" min="${min}" max="${max}" step="${stepv}">`;
       const inp = d.querySelector('input'), out = d.querySelector('b');
       inp.oninput = () => { if (!S.cur) return; S.cur.s[key] = +inp.value; out.textContent = fmt(+inp.value); render(); };
-      inp.ondblclick = () => { inp.value = DEF[key]; inp.oninput(); };
-      d.querySelector('.lab').ondblclick = inp.ondblclick;
+      const reset = () => { inp.value = DEF[key]; inp.oninput(); };
+      inp.ondblclick = reset;
+      d.querySelector('.lab').ondblclick = reset;
+      // double-tap on phones (dblclick does not fire on range inputs in iOS Safari)
+      let last = 0;
+      d.addEventListener('touchend', () => { const t = Date.now(); if (t - last < 300) reset(); last = t; });
       d.sync = (s) => { inp.value = s[key]; out.textContent = fmt(s[key]); };
       d.dataset.key = key;
-      box.appendChild(d);
+      $('sliders' + group).appendChild(d);
     }
   }
+  const sliderEls = () => document.querySelectorAll('.slider');
   function syncSliders() {
     const s = S.cur ? S.cur.s : DEF;
-    for (const d of $('sliders').children) d.sync(s);
+    for (const d of sliderEls()) d.sync(s);
     $('linear').checked = S.linear;
     $('roll').checked = S.rollOn;
   }
 
+  // ---------- tabs, the tool sheet and tools ----------
+  const wideMQ = matchMedia('(min-width: 900px)');
+  const wide = () => wideMQ.matches;
+  const TAB_TITLE = { auto: 'Auto', crop: 'Crop & rotate', light: 'Light', color: 'Colour', film: 'Film', export: 'Export' };
+  const cropMode = () => S.tab === 'crop' && (S.sheet || wide());
+  function setTab(t) {
+    if (!wide() && t === S.tab && S.sheet) S.sheet = false;
+    else { S.tab = t; S.sheet = true; }
+    syncTabs();
+  }
+  function syncTabs() {
+    const open = S.sheet || wide();
+    document.body.classList.toggle('sheet-open', S.sheet);
+    for (const b of $('tabs').children) b.classList.toggle('active', open && b.dataset.tab === S.tab);
+    for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.dataset.pane === S.tab);
+    $('sheetTitle').textContent = TAB_TITLE[S.tab] || '';
+    setTool(null);
+  }
   function setTool(t) {
-    S.tool = S.tool === t ? null : t;
+    S.tool = t && S.tool !== t ? t : cropMode() ? 'crop' : null;
     for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('active', b.dataset.tool === S.tool);
-    const hints = {
-      crop: 'Drag a box around the picture. Double-click to go back to automatic. Click Crop again when done.',
-      base: 'Click the clear (unexposed) film border, e.g. between frames.',
-      neutral: 'Click something that should be neutral grey or white.',
-    };
+    const hints = { base: 'Tap the clear (unexposed) film border, e.g. between frames', neutral: 'Tap something that should be grey or white' };
     $('hint').textContent = hints[S.tool] || '';
-    $('hint').style.display = S.tool ? 'block' : 'none';
-    overlay.style.cursor = S.tool ? 'crosshair' : 'default';
+    $('hint').style.display = hints[S.tool] ? 'block' : 'none';
+    overlay.style.cursor = S.tool === 'base' || S.tool === 'neutral' ? 'crosshair' : 'default';
+    render();
+  }
+  function setAspect(a) {
+    S.aspect = a;
+    for (const b of $('aspect').children) b.classList.toggle('active', (b.dataset.aspect === 'free' ? null : +b.dataset.aspect) === a);
+    const f = S.cur;
+    if (!f || !a) return render();
+    // fit the current box to the new shape, keeping its middle and orientation
+    const v = getView(f), r = cropRect(f, v), q = r.w >= r.h ? a : 1 / a;
+    let w = r.w, h = w / q;
+    if (h > r.h) { h = r.h; w = h * q; }
+    const x = r.x + (r.w - w) / 2, y = r.y + (r.h - h) / 2;
+    f.crop = { x: x / v.w, y: y / v.h, w: w / v.w, h: h / v.h };
     render();
   }
 
@@ -292,11 +352,6 @@
   function toImg(e) {
     const b = overlay.getBoundingClientRect(), r = shownRect(S.cur);
     return [r.x + ((e.clientX - b.left) / b.width) * r.w, r.y + ((e.clientY - b.top) / b.height) * r.h];
-  }
-  function dragRect() {
-    const [x0, y0] = drag.a, [x1, y1] = drag.b, v = getView(S.cur);
-    const x = Math.max(0, Math.min(x0, x1)), y = Math.max(0, Math.min(y0, y1));
-    return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.min(v.w, Math.max(x0, x1)) - x), h: Math.round(Math.min(v.h, Math.max(y0, y1)) - y) };
   }
   function sample(img, x, y, rad) {
     const s = [0, 0, 0]; let n = 0;
@@ -308,11 +363,60 @@
     return s.map((v) => Math.round(v / Math.max(1, n)));
   }
 
+  // The crop box: drag a corner or an edge to resize it, inside it to move it, outside it to draw a new one.
+  function cropDrag(p) {
+    const v = getView(S.cur), r0 = drag.r0, min = Math.max(16, v.w / 50);
+    const dx = p[0] - drag.p0[0], dy = p[1] - drag.p0[1];
+    let L = r0.x, T = r0.y, R = r0.x + r0.w, B = r0.y + r0.h;
+    if (drag.kind === 'move') {
+      const x = Math.max(0, Math.min(v.w - r0.w, L + dx)), y = Math.max(0, Math.min(v.h - r0.h, T + dy));
+      return { x, y, w: r0.w, h: r0.h };
+    }
+    const e = drag.edges;
+    if (drag.kind === 'new') { L = Math.min(drag.p0[0], p[0]); R = Math.max(drag.p0[0], p[0]); T = Math.min(drag.p0[1], p[1]); B = Math.max(drag.p0[1], p[1]); e.l = p[0] < drag.p0[0]; e.r = !e.l; e.t = p[1] < drag.p0[1]; e.b = !e.t; }
+    else {
+      if (e.l) L = Math.min(R - min, L + dx);
+      if (e.r) R = Math.max(L + min, R + dx);
+      if (e.t) T = Math.min(B - min, T + dy);
+      if (e.b) B = Math.max(T + min, B + dy);
+    }
+    L = Math.max(0, L); T = Math.max(0, T); R = Math.min(v.w, R); B = Math.min(v.h, B);
+    if (S.aspect) {
+      const q = (drag.kind === 'new' ? R - L >= B - T : r0.w >= r0.h) ? S.aspect : 1 / S.aspect;
+      let w = R - L, h = B - T;
+      const horiz = e.l || e.r, vert = e.t || e.b;
+      if (horiz && !vert) h = w / q; else if (vert && !horiz) w = h * q; else if (w / h > q) w = h * q; else h = w / q;
+      // keep the side opposite the dragged one still; for a single edge, keep the middle
+      const cx = (L + R) / 2, cy = (T + B) / 2;
+      let x = e.l && !e.r ? R - w : e.r && !e.l ? L : cx - w / 2;
+      let y = e.t && !e.b ? B - h : e.b && !e.t ? T : cy - h / 2;
+      // shrink to stay inside the picture
+      const kk = Math.min(1, v.w / w, v.h / h); w *= kk; h *= kk;
+      x = Math.max(0, Math.min(v.w - w, x)); y = Math.max(0, Math.min(v.h - h, y));
+      return { x, y, w, h };
+    }
+    return { x: L, y: T, w: R - L, h: B - T };
+  }
+  function cropPointerDown(e) {
+    const f = S.cur, v = getView(f), r = cropRect(f, v), p = toImg(e), tol = 26 * pxScale();
+    const inY = p[1] > r.y - tol && p[1] < r.y + r.h + tol, inX = p[0] > r.x - tol && p[0] < r.x + r.w + tol;
+    const edges = {
+      l: inY && Math.abs(p[0] - r.x) < tol, r: inY && Math.abs(p[0] - r.x - r.w) < tol,
+      t: inX && Math.abs(p[1] - r.y) < tol, b: inX && Math.abs(p[1] - r.y - r.h) < tol,
+    };
+    if (edges.l && edges.r) edges[p[0] < r.x + r.w / 2 ? 'r' : 'l'] = false;
+    if (edges.t && edges.b) edges[p[1] < r.y + r.h / 2 ? 'b' : 't'] = false;
+    const onEdge = edges.l || edges.r || edges.t || edges.b;
+    const inside = p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
+    drag = { kind: onEdge ? 'edge' : inside ? 'move' : 'new', edges, p0: p, r0: r, rect: null };
+  }
+
   overlay.addEventListener('pointerdown', (e) => {
     const f = S.cur;
     if (!f || !S.tool) return;
+    e.stopPropagation();
     const p = toImg(e), v = getView(f);
-    if (S.tool === 'crop') { drag = { a: p, b: p }; overlay.setPointerCapture(e.pointerId); return; }
+    if (S.tool === 'crop') { cropPointerDown(e); overlay.setPointerCapture(e.pointerId); return; }
     if (S.tool === 'base') {
       f.base = sample(v, p[0], p[1], Math.max(2, Math.round(v.w / 300)));
       f.basePt = p;
@@ -327,15 +431,67 @@
       setTool(null);
     }
   });
-  overlay.addEventListener('pointermove', (e) => { if (drag) { drag.b = toImg(e); drawOverlay(); } });
-  overlay.addEventListener('pointerup', () => {
+  overlay.addEventListener('pointermove', (e) => {
+    if (S.tool === 'crop' && !drag) {
+      // show what a drag would do
+      const f = S.cur; if (!f) return;
+      const r = cropRect(f, getView(f)), p = toImg(e), tol = 26 * pxScale();
+      const nl = Math.abs(p[0] - r.x) < tol, nr = Math.abs(p[0] - r.x - r.w) < tol, nt = Math.abs(p[1] - r.y) < tol, nb = Math.abs(p[1] - r.y - r.h) < tol;
+      const inside = p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
+      overlay.style.cursor = (nl && nt) || (nr && nb) ? 'nwse-resize' : (nr && nt) || (nl && nb) ? 'nesw-resize' : nl || nr ? 'ew-resize' : nt || nb ? 'ns-resize' : inside ? 'move' : 'crosshair';
+    }
     if (!drag) return;
-    const r = dragRect(), v = getView(S.cur);
-    drag = null;
-    if (r.w > 10 && r.h > 10) S.cur.crop = { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h };
-    render();
+    drag.rect = cropDrag(toImg(e));
+    drawOverlay();
   });
-  overlay.addEventListener('dblclick', () => { if (S.tool === 'crop' && S.cur) { S.cur.crop = null; render(); } });
+  const endCrop = () => {
+    if (!drag) return;
+    const r = drag.rect, v = getView(S.cur);
+    drag = null;
+    if (r && r.w > 10 && r.h > 10) S.cur.crop = { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h };
+    render();
+  };
+  overlay.addEventListener('pointerup', endCrop);
+  overlay.addEventListener('pointercancel', endCrop);
+  const autoCrop = () => { if (S.cur) { S.cur.crop = null; render(); status('Auto crop'); } };
+  overlay.addEventListener('dblclick', () => { if (S.tool === 'crop') autoCrop(); });
+
+  // Swipe left / right on the picture for the next / previous one.
+  const slide = $('slide');
+  let sw = null;
+  const stage = $('stage');
+  stage.addEventListener('pointerdown', (e) => {
+    if (S.tool || !S.cur || S.frames.length < 2 || e.button > 0) return;
+    sw = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, dx: 0 };
+    slide.classList.remove('anim');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    let dx = e.clientX - sw.x;
+    const i = S.frames.indexOf(S.cur);
+    if ((dx > 0 && i === 0) || (dx < 0 && i === S.frames.length - 1)) dx /= 3; // resist at the ends
+    sw.dx = dx;
+    if (Math.abs(dx) > 6) slide.style.transform = `translateX(${dx}px)`;
+  });
+  const endSwipe = (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = sw.dx, dy = e.clientY - sw.y, v = Math.abs(dx) / Math.max(1, performance.now() - sw.t);
+    sw = null;
+    slide.classList.add('anim');
+    const d = dx < 0 ? 1 : -1;
+    if ((Math.abs(dx) > 70 || (v > 0.4 && Math.abs(dx) > 25)) && Math.abs(dx) > Math.abs(dy) && S.frames[S.frames.indexOf(S.cur) + d]) {
+      const W = stage.clientWidth;
+      slide.style.transform = `translateX(${-d * W}px)`; slide.style.opacity = '0';
+      setTimeout(() => {
+        step(d);
+        slide.classList.remove('anim');
+        slide.style.transform = `translateX(${d * W * 0.4}px)`;
+        requestAnimationFrame(() => requestAnimationFrame(() => { slide.classList.add('anim'); slide.style.transform = ''; slide.style.opacity = ''; }));
+      }, 160);
+    } else slide.style.transform = '';
+  };
+  stage.addEventListener('pointerup', endSwipe);
+  stage.addEventListener('pointercancel', endSwipe);
 
   // ---------- loading ----------
   async function openFiles(list) {
@@ -375,8 +531,8 @@
   }
 
   function refreshButtons() {
-    $('exportOne').disabled = !S.cur;
-    $('exportAll').disabled = S.frames.length < 1;
+    for (const id of ['exportOne', 'vaultOne']) $(id).disabled = !S.cur;
+    for (const id of ['exportAll', 'vaultAll']) $(id).disabled = S.frames.length < 1;
     if (!S.frames.length) document.body.classList.remove('has-frames');
   }
 
@@ -403,13 +559,29 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
+  // On phones: the share sheet (Save Image puts it in Photos). It needs a fresh tap, so if
+  // rendering took too long the button turns into "Share" for a second tap.
+  const touch = matchMedia('(pointer: coarse)').matches;
+  let ready = null;
+  async function share(files) {
+    try { await navigator.share({ files }); return true; }
+    catch (err) { if (err.name === 'AbortError') return true; if (err.name !== 'NotAllowedError') throw err; return false; }
+  }
+  const canShare = (file) => touch && navigator.canShare && navigator.canShare({ files: [file] });
 
   $('exportOne').onclick = async () => {
-    const f = S.cur, fmt = $('fmt').value;
+    const f = S.cur, fmt = $('fmt').value, btn = $('exportOne');
     if (!f) return;
+    if (ready && ready.f === f && ready.fmt === fmt) { const r = ready; ready = null; btn.textContent = 'Save this'; await share([r.file]); return; }
     status('Exporting full resolution…');
-    try { download(await renderFull(f, fmt), fmtName(f, extOf(fmt))); status('Exported ' + fmtName(f, extOf(fmt))); }
-    catch (err) { console.error(err); status(''); alert('Export failed: ' + err.message); }
+    try {
+      const name = fmtName(f, extOf(fmt)), blob = await renderFull(f, fmt);
+      const file = new File([blob], name, { type: blob.type || 'image/tiff' });
+      if (canShare(file)) {
+        if (!(await share([file]))) { ready = { f, fmt, file }; btn.textContent = 'Share'; status('Ready: tap Share'); return; }
+      } else download(blob, name);
+      status('Exported ' + name);
+    } catch (err) { console.error(err); status(''); alert('Export failed: ' + err.message); }
   };
 
   $('exportAll').onclick = async () => {
@@ -437,9 +609,29 @@
   buildSliders();
   syncSliders();
   $('fileInput').onchange = (e) => { openFiles(e.target.files); e.target.value = ''; };
+  for (const b of $('tabs').children) b.onclick = () => setTab(b.dataset.tab);
+  $('sheetClose').onclick = () => { S.sheet = false; syncTabs(); };
+  $('shareTop').onclick = () => { if (S.tab !== 'export' || !S.sheet) setTab('export'); };
+  wideMQ.addEventListener('change', () => { syncTabs(); fit(); });
+  if (wide()) { S.tab = 'auto'; }
+  syncTabs();
+  for (const b of $('aspect').children) b.onclick = () => setAspect(b.dataset.aspect === 'free' ? null : +b.dataset.aspect);
+  setAspect(null);
+  $('cropReset').onclick = autoCrop;
+  $('cropNone').onclick = () => { if (S.cur) { S.cur.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); } };
+  $('cropSnap').onclick = () => {
+    const f = S.cur; if (!f) return;
+    const A = auto(f), c = cropOf(f) || { x: 0, y: 0, w: 1, h: 1 };
+    // look a little outside the box too, so a box drawn just inside the frame still finds its edges
+    const m = 0.04, x = Math.max(0, c.x - c.w * m), y = Math.max(0, c.y - c.h * m);
+    const box = { x, y, w: Math.min(1, c.x + c.w * (1 + m)) - x, h: Math.min(1, c.y + c.h * (1 + m)) - y };
+    const snap = Neg.snapFrame(getView(f), box, A.mode, S.linear, f.base || A.base);
+    if (snap) { f.crop = snap; status('Snapped to the frame'); } else status('No frame edges found in the box: drag the edges by hand');
+    render();
+  };
   for (const b of $('mode').children) b.onclick = () => { if (S.cur) { S.cur.mode = b.dataset.mode; refreshAll(); } };
   $('modeAuto').onclick = () => { if (S.cur) { S.cur.mode = null; refreshAll(); } };
-  $('cropAuto').onclick = () => { if (S.cur) { S.cur.crop = null; render(); } };
+  $('cropAuto').onclick = autoCrop;
   $('baseAuto').onclick = () => { if (S.cur) { S.cur.base = null; S.cur.basePt = null; refreshAll(); } };
   $('wbAuto').onclick = () => { if (S.cur) { S.cur.wbPick = null; render(); } };
   $('linear').onchange = () => {
@@ -457,7 +649,7 @@
   $('copyAll').onclick = () => {
     const c = S.cur; if (!c) return;
     for (const f of S.frames) if (f !== c) { f.s = Object.assign({}, c.s); f.wbPick = c.wbPick && c.wbPick.slice(); if (c.mode) f.mode = c.mode; }
-    status('Adjustments copied to all frames');
+    status('Adjustments copied to all pictures');
     for (const f of S.frames) updateThumb(f, null);
     refreshAll();
   };
@@ -469,18 +661,18 @@
   };
   const cmp = $('compare');
   const setCompare = (on) => { if (S.compare !== on) { S.compare = on; cmp.classList.toggle('active', on); render(); } };
-  cmp.addEventListener('pointerdown', () => setCompare(true));
+  cmp.addEventListener('pointerdown', (e) => { e.preventDefault(); setCompare(true); });
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(ev, () => setCompare(false));
+  cmp.addEventListener('contextmenu', (e) => e.preventDefault());
 
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.target.tagName === 'SELECT') return;
-    const i = S.frames.indexOf(S.cur);
-    if (e.key === 'ArrowRight' && e.target.type !== 'range' && i < S.frames.length - 1) select(S.frames[i + 1]);
-    else if (e.key === 'ArrowLeft' && e.target.type !== 'range' && i > 0) select(S.frames[i - 1]);
+    if (e.key === 'ArrowRight' && e.target.type !== 'range') step(1);
+    else if (e.key === 'ArrowLeft' && e.target.type !== 'range') step(-1);
     else if (e.key === '\\') setCompare(true);
     else if (e.key === 'r' || e.key === 'R') document.querySelector('[data-act=rotR]').click();
-    else if (e.key === 'c' || e.key === 'C') setTool('crop');
-    else if (e.key === 'Escape') setTool(null);
+    else if (e.key === 'c' || e.key === 'C') setTab('crop');
+    else if (e.key === 'Escape') { if (S.tool && S.tool !== 'crop') setTool(null); else if (S.sheet && !wide()) { S.sheet = false; syncTabs(); } else if (S.tab === 'crop') setTab('auto'); }
   });
   document.addEventListener('keyup', (e) => { if (e.key === '\\') setCompare(false); });
 
@@ -490,6 +682,6 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); openFiles(e.dataTransfer.files); });
 
-  S.drawNow = draw; S.auto = auto; S.renderFull = renderFull; S.effective = effective;
-  globalThis.__app = S; // for debugging and tests in the console
+  Object.assign(S, { drawNow: draw, auto, renderFull, effective, openFiles, fmtName, extOf, status, setTab, select, step });
+  globalThis.__app = S; // for PhotoVault (js/vault.js), debugging and tests in the console
 })();

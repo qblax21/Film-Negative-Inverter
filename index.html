@@ -2,94 +2,155 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Film Negative Inverter</title>
 <meta name="description" content="Invert film negative scans in your browser. Physically based, removes the orange mask, 16-bit TIFF in and out. Nothing is uploaded.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#242424">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Film Negative Inverter</h1>
-  <label class="btn primary">Open scans<input id="fileInput" type="file" accept="image/*,.tif,.tiff" multiple hidden></label>
-  <span id="status"></span>
-  <span class="spacer"></span>
-  <select id="fmt" title="Export format">
-    <option value="jpeg">JPEG</option>
-    <option value="png">PNG (8-bit)</option>
-    <option value="tiff">TIFF (16-bit)</option>
-  </select>
-  <button id="exportOne" class="btn" disabled>Export</button>
-  <button id="exportAll" class="btn" disabled>Export all</button>
+<header id="top">
+  <label class="ibtn" title="Open scans">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    <input id="fileInput" type="file" accept="image/*,.tif,.tiff" multiple hidden>
+  </label>
+  <button id="vaultOpen" class="ibtn" title="Open from PhotoVault"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4zM8 7V5h8v2M9 13h6"/></svg></button>
+  <div id="title"><b id="frameName">Film Negative Inverter</b><span id="status"></span></div>
+  <button id="compare" class="ibtn" title="Hold to see the original scan (\)"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 5h14v14H5z"/><path d="M12 5h7v14h-7z" class="fill"/></svg></button>
+  <button id="shareTop" class="ibtn" title="Export"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg></button>
 </header>
 
-<main>
-  <aside id="strip"></aside>
-
-  <section id="stage">
-    <div id="toolbar">
-      <button data-act="rotL" title="Rotate left">⟲</button>
-      <button data-act="rotR" title="Rotate right (R)">⟳</button>
-      <button data-act="flip" title="Mirror (scanned from the wrong side)">⇋</button>
-      <span class="sep"></span>
-      <button data-tool="crop" title="Crop: drag a box around the picture (C)">Crop</button>
-      <button data-tool="base" title="Click the clear film border between frames">Pick film base</button>
-      <button data-tool="neutral" title="Click something that should be grey or white">Pick grey</button>
-      <span class="sep"></span>
-      <button id="compare" title="Hold to see the original scan (\)">Original</button>
-    </div>
-    <div id="canvasWrap">
+<section id="stage">
+  <div id="canvasWrap">
+    <div id="slide">
       <canvas id="view"></canvas>
       <canvas id="overlay"></canvas>
-      <div id="hint"></div>
     </div>
-    <div id="empty">
-      <h2>Drop film scans here</h2>
-      <p>JPEG, PNG or TIFF (8 or 16-bit) from a scanner or a camera scan.<br>
-      Everything runs on your device — nothing is uploaded.</p>
-      <p>Everything is automatic: film type, cropping, the orange mask, colour and exposure.<br>
-      Open a whole roll at once for the most consistent colour, then <b>Export all</b>.</p>
-      <p class="small">Tip: scans that include some film border between frames give the most accurate colour.</p>
-    </div>
-  </section>
+  </div>
+  <div id="hint"></div>
+  <div id="counter"></div>
+  <div id="empty">
+    <h2>Open film scans</h2>
+    <p>Tap <b>+</b> for scans or phone photos of negatives (JPEG, PNG or TIFF),<br>or the box icon to open them from PhotoVault.</p>
+    <p>Film type, cropping, the orange mask, colour and exposure are automatic.<br>
+    Photos of whole strips are split into one picture per frame.</p>
+    <p class="small">Everything runs on your device. Swipe left and right to move between pictures.</p>
+  </div>
+</section>
 
-  <aside id="panel">
-    <div class="group">
+<div id="strip"></div>
+
+<aside id="side">
+  <nav id="tabs">
+    <button data-tab="auto"><svg viewBox="0 0 24 24"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg><span>Auto</span></button>
+    <button data-tab="crop"><svg viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14"/></svg><span>Crop</span></button>
+    <button data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span>Light</span></button>
+    <button data-tab="color"><svg viewBox="0 0 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/></svg><span>Colour</span></button>
+    <button data-tab="film"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM5 7h3M5 11h3M5 15h3M16 7h3M16 11h3M16 15h3"/></svg><span>Film</span></button>
+    <button data-tab="export"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span>Export</span></button>
+  </nav>
+
+  <div id="sheet">
+    <div class="sheethead"><b id="sheetTitle"></b><button id="sheetClose" class="ibtn small" title="Hide"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
+
+    <div class="pane" data-pane="auto">
+      <canvas id="hist" width="256" height="80"></canvas>
+      <div class="auto">
+        <div class="row"><span>Film type</span><b id="modeInfo"></b><button id="modeAuto" class="link">auto</button></div>
+        <div class="row"><span>Crop</span><b id="cropInfo"></b><button id="cropAuto" class="link">auto</button></div>
+        <div class="row"><span>Film base</span><b id="baseInfo"></b><button id="baseAuto" class="link">auto</button></div>
+        <div class="row"><span>White balance</span><b id="wbInfo"></b><button id="wbAuto" class="link">auto</button></div>
+        <div class="row"><span>Exposure</span><b id="expInfo"></b></div>
+      </div>
+      <div class="btnrow">
+        <button id="reset" class="btn" title="Back to fully automatic">Reset picture</button>
+        <button id="copyAll" class="btn" title="Copy these adjustments to every picture">Copy to all</button>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="crop">
+      <div class="btnrow">
+        <button id="cropReset" class="btn">Auto crop</button>
+        <button id="cropSnap" class="btn" title="Find the frame edges inside the box you drew">Snap to frame</button>
+        <button id="cropNone" class="btn">No crop</button>
+      </div>
+      <div class="seg" id="aspect">
+        <button data-aspect="free">Free</button>
+        <button data-aspect="1.5">3:2</button>
+        <button data-aspect="1.25">5:4</button>
+        <button data-aspect="1">1:1</button>
+      </div>
+      <div class="btnrow icons">
+        <button data-act="rotL" class="btn" title="Rotate left">⟲ Left</button>
+        <button data-act="rotR" class="btn" title="Rotate right (R)">⟳ Right</button>
+        <button data-act="flip" class="btn" title="Mirror (scanned from the wrong side)">⇋ Mirror</button>
+      </div>
+      <p class="small">Drag the corners or edges, or inside the box to move it. If auto crop got it wrong, draw a rough box around the frame (drag outside the box) and tap <b>Snap to frame</b>. Double-tap the picture for auto crop again.</p>
+    </div>
+
+    <div class="pane" data-pane="light"><div id="slidersLight"></div><p class="small">Double-tap a slider to reset it. 0 is the automatic result.</p></div>
+
+    <div class="pane" data-pane="color">
+      <div class="row wbrow"><span>White balance</span><b id="wbInfo2"></b></div>
+      <button data-tool="neutral" class="btn wide" title="Tap something that should be grey or white">Pick something grey</button>
+      <div id="slidersColor"></div>
+      <p class="small bwonly">B&amp;W film: no colour to set.</p>
+    </div>
+
+    <div class="pane" data-pane="film">
       <div class="seg" id="mode">
         <button data-mode="color">Colour neg</button>
         <button data-mode="bw">B&amp;W neg</button>
         <button data-mode="slide">Slide</button>
       </div>
+      <button data-tool="base" class="btn wide" title="Tap the clear film border between frames">Pick film base</button>
+      <label class="check"><input type="checkbox" id="roll" checked> Same roll: share film base and colour between pictures</label>
+      <label class="check"><input type="checkbox" id="linear"> Linear (RAW) scan, e.g. VueScan raw TIFF</label>
     </div>
-    <canvas id="hist" width="256" height="80"></canvas>
-    <div class="group auto">
-      <div class="row"><span>Film type</span><b id="modeInfo"></b><button id="modeAuto" class="link">auto</button></div>
-      <div class="row"><span>Crop</span><b id="cropInfo"></b><button id="cropAuto" class="link">auto</button></div>
-      <div class="row"><span>Film base</span><b id="baseInfo"></b><button id="baseAuto" class="link">auto</button></div>
-      <div class="row"><span>White balance</span><b id="wbInfo"></b><button id="wbAuto" class="link">auto</button></div>
-      <div class="row"><span>Exposure</span><b id="expInfo"></b></div>
-      <label class="check"><input type="checkbox" id="roll" checked> Same roll: share film base and colour between frames</label>
-    </div>
-    <div class="group">
-      <p class="small" style="margin:0 0 6px">Adjustments on top of the automatic result:</p>
-      <div id="sliders"></div>
-    </div>
-    <div class="group">
-      <div class="btnrow">
-        <button id="reset" class="btn" title="Back to fully automatic">Reset frame</button>
-        <button id="copyAll" class="btn" title="Copy these adjustments to every frame">Copy to all</button>
+
+    <div class="pane" data-pane="export">
+      <div class="row"><span>Format</span>
+        <select id="fmt" title="Export format">
+          <option value="jpeg">JPEG</option>
+          <option value="png">PNG (8-bit)</option>
+          <option value="tiff">TIFF (16-bit)</option>
+        </select>
       </div>
-      <details class="small adv">
-        <summary>Advanced</summary>
-        <label class="check"><input type="checkbox" id="linear"> Linear (RAW) scan, e.g. VueScan raw TIFF</label>
-      </details>
+      <div class="btnrow">
+        <button id="exportOne" class="btn" disabled>Save this</button>
+        <button id="exportAll" class="btn" disabled>Save all</button>
+      </div>
+      <div class="vaultbox">
+        <div class="row"><span>PhotoVault</span><select id="vaultPerson"></select></div>
+        <div class="btnrow">
+          <button id="vaultOne" class="btn" disabled>To vault: this</button>
+          <button id="vaultAll" class="btn" disabled>To vault: all</button>
+        </div>
+        <p class="small" id="vaultState"></p>
+      </div>
     </div>
-    <p class="small">Double-click a slider to reset it. ← → change frames.</p>
-  </aside>
-</main>
+  </div>
+</aside>
+
+<div id="vault" class="modal" hidden>
+  <div class="mhead">
+    <button id="vaultClose" class="ibtn" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <b>PhotoVault</b>
+    <span class="spacer"></span>
+    <button id="vaultPick" class="btn primary" disabled>Open</button>
+  </div>
+  <div class="mbar"><div id="vaultPeople" class="chips"></div></div>
+  <div id="vaultMsg" class="small"></div>
+  <div id="vaultGrid"></div>
+  <details class="small vaultcfg"><summary>Vault address</summary>
+    <input id="vaultUrl" type="url" spellcheck="false"><button id="vaultUrlSave" class="btn">Save</button>
+  </details>
+</div>
 
 <div id="dropShade">Drop to open</div>
 
@@ -97,5 +158,6 @@
 <script src="js/pipeline.js"></script>
 <script src="js/zip.js"></script>
 <script src="js/app.js"></script>
+<script src="js/vault.js"></script>
 </body>
 </html>

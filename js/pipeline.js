@@ -404,6 +404,19 @@
     return { x: px, y: py, w: Math.max(1, Math.min(img.w - px, Math.round(w * img.w))), h: Math.max(1, Math.min(img.h - py, Math.round(h * img.h))) };
   }
 
+  // Guided auto crop: find the frame edges inside a rough box drawn by the user (normalised).
+  // baseRaw: the film base if known. Returns a normalised crop, or null if no frame edges were found.
+  function snapFrame(view, box, mode, linear, baseRaw) {
+    const r = rectOf(view, box, 0), sub = { w: r.w, h: r.h, bits: view.bits, data: new Uint16Array(r.w * r.h * 3) };
+    for (let y = 0; y < r.h; y++) sub.data.set(view.data.subarray(((r.y + y) * view.w + r.x) * 3, ((r.y + y) * view.w + r.x + r.w) * 3), y * r.w * 3);
+    const sm = downscale(sub, 480), L = logLUT(linear);
+    const base = mode === 'slide' ? null : baseRaw ? { raw: baseRaw, D: baseRaw.map((v) => -L[Math.max(0, Math.min(65535, v | 0))]) } : detectBase(sm, mode, linear);
+    const fr = detectFrame(sm, mode, linear, base);
+    if (!fr.crop) return null;
+    const c = fr.crop;
+    return { x: (r.x + c.x * r.w) / view.w, y: (r.y + c.y * r.h) / view.h, w: (c.w * r.w) / view.w, h: (c.h * r.h) / view.h };
+  }
+
   // ---------------- film strips: every frame in a photo or scan of 35 mm strips ----------------
   // Sprocket holes give the strips' position, angle and scale. Sizes are in hole pitches p
   // (4.75 mm): the hole rows are 29 mm apart, a frame is 36 x 24 mm, frames repeat every 8 holes.
@@ -664,5 +677,5 @@
     return { w, h, bits: img.bits, data: out };
   }
 
-  G.Neg = { autoFrame, findFrames, rectOf, median3, analyze, detectMode, detectBase, detectFrame, autoBalance, buildLUTs, processRect, neutralWB, transform, downscale, srgbToLin, linToSrgb };
+  G.Neg = { autoFrame, findFrames, snapFrame, rectOf, median3, analyze, detectMode, detectBase, detectFrame, autoBalance, buildLUTs, processRect, neutralWB, transform, downscale, srgbToLin, linToSrgb };
 })(globalThis);
