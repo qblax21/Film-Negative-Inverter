@@ -60,6 +60,42 @@
   }
   const cropOf = (f) => f.crop || auto(f).crop;
   function cropRect(f, img) { return Neg.rectOf(img, cropOf(f), 0); }
+
+  // The picture the crop tool works on. A frame cut from a photo of strips is cropped on the whole
+  // photo, so its box can be moved or widened past what was found; letting go cuts it again from
+  // the full-resolution photo.
+  function cropImg(f) { if (!f.strip) return getView(f); if (!f.wv) f.wv = Neg.transform(f.whole, f.rot, f.flip); return f.wv; }
+  function cropNow(f) { const img = cropImg(f); return Neg.rectOf(img, f.strip ? mapRect(f.strip.region, (u, v) => mapPt(f, u, v)) : cropOf(f), 0); }
+  function setCrop(f, n) { // n: normalised in cropImg(f); null = automatic
+    if (!f.strip) { f.crop = n; render(); return; }
+    recut(f, n && mapRect(n, (x, y) => unmapPt(f, x, y)));
+  }
+  const r4 = (r) => ((r % 4) + 4) % 4;
+  function mapPt(f, u, v) { const fu = f.flip ? 1 - u : u, r = r4(f.rot); return r === 0 ? [fu, v] : r === 1 ? [1 - v, fu] : r === 2 ? [1 - fu, 1 - v] : [v, 1 - fu]; }
+  function unmapPt(f, X, Y) {
+    const r = r4(f.rot);
+    const [fu, v] = r === 0 ? [X, Y] : r === 1 ? [Y, 1 - X] : r === 2 ? [1 - X, 1 - Y] : [1 - Y, X];
+    return [f.flip ? 1 - fu : fu, v];
+  }
+  function mapRect(n, fn) {
+    const a = fn(n.x, n.y), b = fn(n.x + n.w, n.y + n.h);
+    return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
+  }
+  let fullCache = null; // the last full-resolution photo decoded, for re-cutting its frames
+  async function recut(f, region) {
+    f.strip.region = region || Object.assign({}, f.strip.auto);
+    const job = (f.cutJob = {});
+    status('Cutting the frame from the full photo…');
+    render();
+    if (!fullCache || fullCache.file !== f.file) fullCache = { file: f.file, img: await decodeFile(f.file, 0) };
+    if (f.cutJob !== job) return;
+    f.src = Neg.downscale(cut(fullCache.img, f.strip.region), PREVIEW);
+    f.view = null; f.A = null; f.crop = null;
+    status('');
+    updateThumb(f, null);
+    render();
+  }
+  const stripCropped = (f) => f.strip && JSON.stringify(f.strip.region) !== JSON.stringify(f.strip.auto);
   function effective(f) {
     const A = auto(f);
     const s = Object.assign({}, f.s, { mode: A.mode, linear: S.linear, exposure: f.s.exposure + A.ev });
@@ -118,12 +154,12 @@
   // ---------- rendering ----------
   let pending = false;
   function render() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } }
-  function shownRect(f) { const v = getView(f); return S.tool === 'crop' || S.tool === 'base' ? { x: 0, y: 0, w: v.w, h: v.h } : cropRect(f, v); }
+  function shownRect(f) { const v = S.tool === 'crop' ? cropImg(f) : getView(f); return S.tool === 'crop' || S.tool === 'base' ? { x: 0, y: 0, w: v.w, h: v.h } : cropRect(f, v); }
 
   function draw() {
     const f = S.cur;
     if (!f) return;
-    const v = getView(f), r = shownRect(f);
+    const v = S.tool === 'crop' ? cropImg(f) : getView(f), r = shownRect(f);
     if (view.width !== r.w || view.height !== r.h) { view.width = overlay.width = r.w; view.height = overlay.height = r.h; fit(); }
     const out = S.compare ? rawRect(v, r) : processFrame(f, v, r);
     const id = to8(out, r.w, r.h);
@@ -141,8 +177,8 @@
     for (const b of $('mode').children) b.classList.toggle('active', b.dataset.mode === A.mode);
     $('modeInfo').textContent = MODE_NAME[A.mode] + (f.mode ? ' (set by you)' : '');
     $('modeAuto').style.display = f.mode ? '' : 'none';
-    $('cropInfo').textContent = f.crop ? 'set by you' : f.strip ? `frame ${f.strip.n} of ${f.strip.of} on the strips` : A.autoCrop ? 'frame found' : 'whole scan';
-    $('cropAuto').style.display = f.crop ? '' : 'none';
+    $('cropInfo').textContent = f.crop || stripCropped(f) ? 'set by you' : f.strip ? `frame ${f.strip.n} of ${f.strip.of} on the strips` : A.autoCrop ? 'frame found' : 'whole scan';
+    $('cropAuto').style.display = f.crop || stripCropped(f) ? '' : 'none';
     let base = 'not needed';
     if (A.mode !== 'slide') {
       if (f.base) base = 'picked by you';
@@ -192,9 +228,9 @@
     const f = S.cur;
     octx.clearRect(0, 0, overlay.width, overlay.height);
     if (!f) return;
-    const v = getView(f), k = pxScale();
+    const k = pxScale();
     if (S.tool === 'crop') {
-      const r = drag && drag.rect ? drag.rect : cropRect(f, v);
+      const r = drag && drag.rect ? drag.rect : cropNow(f);
       octx.fillStyle = 'rgba(0,0,0,0.6)';
       octx.fillRect(0, 0, overlay.width, overlay.height);
       octx.clearRect(r.x, r.y, r.w, r.h);
@@ -339,12 +375,11 @@
     const f = S.cur;
     if (!f || !a) return render();
     // fit the current box to the new shape, keeping its middle and orientation
-    const v = getView(f), r = cropRect(f, v), q = r.w >= r.h ? a : 1 / a;
+    const v = cropImg(f), r = cropNow(f), q = r.w >= r.h ? a : 1 / a;
     let w = r.w, h = w / q;
     if (h > r.h) { h = r.h; w = h * q; }
     const x = r.x + (r.w - w) / 2, y = r.y + (r.h - h) / 2;
-    f.crop = { x: x / v.w, y: y / v.h, w: w / v.w, h: h / v.h };
-    render();
+    setCrop(f, { x: x / v.w, y: y / v.h, w: w / v.w, h: h / v.h });
   }
 
   // ---------- pointer interaction ----------
@@ -365,7 +400,7 @@
 
   // The crop box: drag a corner or an edge to resize it, inside it to move it, outside it to draw a new one.
   function cropDrag(p) {
-    const v = getView(S.cur), r0 = drag.r0, min = Math.max(16, v.w / 50);
+    const v = cropImg(S.cur), r0 = drag.r0, min = Math.max(16, v.w / 50);
     const dx = p[0] - drag.p0[0], dy = p[1] - drag.p0[1];
     let L = r0.x, T = r0.y, R = r0.x + r0.w, B = r0.y + r0.h;
     if (drag.kind === 'move') {
@@ -398,7 +433,7 @@
     return { x: L, y: T, w: R - L, h: B - T };
   }
   function cropPointerDown(e) {
-    const f = S.cur, v = getView(f), r = cropRect(f, v), p = toImg(e), tol = 26 * pxScale();
+    const f = S.cur, r = cropNow(f), p = toImg(e), tol = 26 * pxScale();
     const inY = p[1] > r.y - tol && p[1] < r.y + r.h + tol, inX = p[0] > r.x - tol && p[0] < r.x + r.w + tol;
     const edges = {
       l: inY && Math.abs(p[0] - r.x) < tol, r: inY && Math.abs(p[0] - r.x - r.w) < tol,
@@ -435,7 +470,7 @@
     if (S.tool === 'crop' && !drag) {
       // show what a drag would do
       const f = S.cur; if (!f) return;
-      const r = cropRect(f, getView(f)), p = toImg(e), tol = 26 * pxScale();
+      const r = cropNow(f), p = toImg(e), tol = 26 * pxScale();
       const nl = Math.abs(p[0] - r.x) < tol, nr = Math.abs(p[0] - r.x - r.w) < tol, nt = Math.abs(p[1] - r.y) < tol, nb = Math.abs(p[1] - r.y - r.h) < tol;
       const inside = p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
       overlay.style.cursor = (nl && nt) || (nr && nb) ? 'nwse-resize' : (nr && nt) || (nl && nb) ? 'nesw-resize' : nl || nr ? 'ew-resize' : nt || nb ? 'ns-resize' : inside ? 'move' : 'crosshair';
@@ -446,14 +481,14 @@
   });
   const endCrop = () => {
     if (!drag) return;
-    const r = drag.rect, v = getView(S.cur);
+    const r = drag.rect, v = cropImg(S.cur);
     drag = null;
-    if (r && r.w > 10 && r.h > 10) S.cur.crop = { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h };
-    render();
+    if (r && r.w > 10 && r.h > 10) setCrop(S.cur, { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h });
+    else render();
   };
   overlay.addEventListener('pointerup', endCrop);
   overlay.addEventListener('pointercancel', endCrop);
-  const autoCrop = () => { if (S.cur) { S.cur.crop = null; render(); status('Auto crop'); } };
+  const autoCrop = () => { if (S.cur) { setCrop(S.cur, null); if (!S.cur.strip) status('Auto crop'); } };
   overlay.addEventListener('dblclick', () => { if (S.tool === 'crop') autoCrop(); });
 
   // Swipe left / right on the picture for the next / previous one.
@@ -505,13 +540,14 @@
         const src = await decodeFile(file, PREVIEW);
         // a photo or scan of whole strips: one entry per frame on them
         const found = Neg.findFrames(src, S.linear);
-        const parts = found ? found.frames.map((region, k) => ({ region, base: found.base, mode: found.mode, n: k + 1, of: found.frames.length })) : [null];
+        const parts = found ? found.frames.map((region, k) => ({ region, auto: Object.assign({}, region), base: found.base, mode: found.mode, n: k + 1, of: found.frames.length })) : [null];
         const full = found ? await decodeFile(file, 0) : null; // each frame's preview from full resolution
+        if (found) fullCache = { file, img: full };
         for (const strip of parts) {
           const fsrc = strip ? Neg.downscale(cut(full, strip.region), PREVIEW) : src;
           const name = strip && strip.of > 1 ? file.name.replace(/(\.[^.]+)?$/, (e) => `-${strip.n}${e}`) : file.name;
           // mode / crop / base / wbPick: null = automatic
-          const f = { id: S.nextId++, file, name, src: fsrc, strip, rot: 0, flip: false, view: null,
+          const f = { id: S.nextId++, file, name, src: fsrc, strip, whole: strip ? src : null, rot: 0, flip: false, view: null,
             mode: null, crop: null, base: null, wbPick: null, s: Object.assign({}, DEF) };
           S.frames.push(f);
           document.body.classList.add('has-frames');
@@ -618,16 +654,15 @@
   for (const b of $('aspect').children) b.onclick = () => setAspect(b.dataset.aspect === 'free' ? null : +b.dataset.aspect);
   setAspect(null);
   $('cropReset').onclick = autoCrop;
-  $('cropNone').onclick = () => { if (S.cur) { S.cur.crop = { x: 0, y: 0, w: 1, h: 1 }; render(); } };
+  $('cropNone').onclick = () => { if (S.cur) setCrop(S.cur, { x: 0, y: 0, w: 1, h: 1 }); };
   $('cropSnap').onclick = () => {
     const f = S.cur; if (!f) return;
-    const A = auto(f), c = cropOf(f) || { x: 0, y: 0, w: 1, h: 1 };
+    const A = auto(f), img = cropImg(f), r = cropNow(f), c = { x: r.x / img.w, y: r.y / img.h, w: r.w / img.w, h: r.h / img.h };
     // look a little outside the box too, so a box drawn just inside the frame still finds its edges
     const m = 0.04, x = Math.max(0, c.x - c.w * m), y = Math.max(0, c.y - c.h * m);
     const box = { x, y, w: Math.min(1, c.x + c.w * (1 + m)) - x, h: Math.min(1, c.y + c.h * (1 + m)) - y };
-    const snap = Neg.snapFrame(getView(f), box, A.mode, S.linear, f.base || A.base);
-    if (snap) { f.crop = snap; status('Snapped to the frame'); } else status('No frame edges found in the box: drag the edges by hand');
-    render();
+    const snap = Neg.snapFrame(img, box, A.mode, S.linear, f.base || A.base);
+    if (snap) { setCrop(f, snap); if (!f.strip) status('Snapped to the frame'); } else { status('No frame edges found in the box: drag the edges by hand'); render(); }
   };
   for (const b of $('mode').children) b.onclick = () => { if (S.cur) { S.cur.mode = b.dataset.mode; refreshAll(); } };
   $('modeAuto').onclick = () => { if (S.cur) { S.cur.mode = null; refreshAll(); } };
@@ -644,6 +679,7 @@
   $('reset').onclick = () => {
     const f = S.cur; if (!f) return;
     Object.assign(f, { s: Object.assign({}, DEF), mode: null, crop: null, base: null, basePt: null, wbPick: null });
+    if (stripCropped(f)) recut(f, null);
     syncSliders(); refreshAll();
   };
   $('copyAll').onclick = () => {
@@ -657,7 +693,7 @@
   for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => {
     const f = S.cur; if (!f) return;
     if (b.dataset.act === 'flip') f.flip = !f.flip; else f.rot += b.dataset.act === 'rotR' ? 1 : -1;
-    f.view = null; f.crop = null; f.basePt = null; render();
+    f.view = null; f.wv = null; f.crop = null; f.basePt = null; render();
   };
   const cmp = $('compare');
   const setCompare = (on) => { if (S.compare !== on) { S.compare = on; cmp.classList.toggle('active', on); render(); } };
