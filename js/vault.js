@@ -4,12 +4,25 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const app = () => globalThis.__app;
-  const DEFAULT_URL = 'https://your-pc.your-tailnet.ts.net/photos/';
-  let base = localStorage.getItem('vaultUrl') || DEFAULT_URL;
+  // Placeholder only. A real address is whatever the user saves in the picker.
+  const DEFAULT_URL = 'https://your-host.example.ts.net';
+  const isUnset = (v) => {
+    const s = (v || '').trim();
+    if (!s) return true;
+    try {
+      const host = new URL(s).hostname.toLowerCase();
+      return host === 'example.ts.net' || host.endsWith('.example.ts.net');
+    } catch { return false; }
+  };
+  let base = (localStorage.getItem('vaultUrl') || '').trim();
+  if (isUnset(base)) { base = ''; localStorage.removeItem('vaultUrl'); }
   let state = null, items = [], person = localStorage.getItem('vaultPerson') || '', filter = '';
   const sel = new Set();
 
-  const url = (p) => new URL(p, base.endsWith('/') ? base : base + '/').href;
+  const url = (p) => {
+    if (isUnset(base)) throw new Error('PhotoVault address is not set.');
+    return new URL(p, base.endsWith('/') ? base : base + '/').href;
+  };
   async function api(p, opts) {
     const r = await fetch(url('api/' + p), opts);
     const body = await r.json().catch(() => ({}));
@@ -20,6 +33,11 @@
     ? 'Can’t reach PhotoVault. Is Tailscale on, and the PC awake?' : err.message;
 
   async function loadState() {
+    if (isUnset(base)) {
+      state = null;
+      $('vaultState').textContent = 'PhotoVault address is not set. Open the picker and enter it.';
+      return false;
+    }
     try {
       state = await api('state');
       const people = (state.settings && state.settings.people) || [];
@@ -38,9 +56,24 @@
   $('vaultPerson').onchange = () => { person = $('vaultPerson').value; localStorage.setItem('vaultPerson', person); };
 
   // ---------- picker ----------
+  function showUrlPrompt() {
+    $('vault').hidden = false;
+    $('vaultUrl').value = '';
+    $('vaultUrl').placeholder = DEFAULT_URL;
+    const cfg = $('vaultUrl').closest('details');
+    if (cfg) cfg.open = true;
+    sel.clear(); syncPick();
+    $('vaultGrid').innerHTML = '';
+    $('vaultPeople').innerHTML = '';
+    $('vaultMsg').textContent = 'Enter your PhotoVault address, then Save.';
+    $('vaultState').textContent = 'PhotoVault address is not set.';
+    $('vaultUrl').focus();
+  }
   async function openPicker() {
+    if (isUnset(base)) { showUrlPrompt(); return; }
     $('vault').hidden = false;
     $('vaultUrl').value = base;
+    $('vaultUrl').placeholder = DEFAULT_URL;
     sel.clear(); syncPick();
     $('vaultGrid').innerHTML = '';
     $('vaultMsg').textContent = 'Connecting…';
@@ -90,7 +123,15 @@
     app().openFiles(files);
   };
   $('vaultUrlSave').onclick = () => {
-    base = $('vaultUrl').value.trim() || DEFAULT_URL;
+    const next = $('vaultUrl').value.trim();
+    if (isUnset(next)) {
+      base = '';
+      localStorage.removeItem('vaultUrl');
+      showUrlPrompt();
+      if (next) $('vaultMsg').textContent = 'That address is only an example. Enter your own PhotoVault URL, then Save.';
+      return;
+    }
+    base = next;
     localStorage.setItem('vaultUrl', base);
     openPicker();
   };
