@@ -360,7 +360,16 @@
     $('sheetTitle').textContent = TAB_TITLE[S.tab] || '';
     setTool(null);
   }
+  // Draw box: the next drag on the picture draws a box around the right frame, anywhere,
+  // even over the current box, and auto crop runs again inside it.
+  function setDraw(on) {
+    S.drawBox = !!on && cropMode();
+    $('cropDraw').classList.toggle('active', S.drawBox);
+    $('hint').textContent = 'Drag a box around the frame you want';
+    $('hint').style.display = S.drawBox ? 'block' : 'none';
+  }
   function setTool(t) {
+    if (S.drawBox) setDraw(false);
     S.tool = t && S.tool !== t ? t : cropMode() ? 'crop' : null;
     for (const b of document.querySelectorAll('[data-tool]')) b.classList.toggle('active', b.dataset.tool === S.tool);
     const hints = { base: 'Tap the clear (unexposed) film border, e.g. between frames', neutral: 'Tap something that should be grey or white' };
@@ -416,7 +425,7 @@
       if (e.b) B = Math.max(T + min, B + dy);
     }
     L = Math.max(0, L); T = Math.max(0, T); R = Math.min(v.w, R); B = Math.min(v.h, B);
-    if (S.aspect) {
+    if (S.aspect && drag.kind !== 'new') {
       const q = (drag.kind === 'new' ? R - L >= B - T : r0.w >= r0.h) ? S.aspect : 1 / S.aspect;
       let w = R - L, h = B - T;
       const horiz = e.l || e.r, vert = e.t || e.b;
@@ -443,7 +452,7 @@
     if (edges.t && edges.b) edges[p[1] < r.y + r.h / 2 ? 'b' : 't'] = false;
     const onEdge = edges.l || edges.r || edges.t || edges.b;
     const inside = p[0] > r.x && p[0] < r.x + r.w && p[1] > r.y && p[1] < r.y + r.h;
-    drag = { kind: onEdge ? 'edge' : inside ? 'move' : 'new', edges, p0: p, r0: r, rect: null };
+    drag = { kind: S.drawBox ? 'new' : onEdge ? 'edge' : inside ? 'move' : 'new', edges, p0: p, r0: r, rect: null };
   }
 
   overlay.addEventListener('pointerdown', (e) => {
@@ -481,13 +490,26 @@
   });
   const endCrop = () => {
     if (!drag) return;
-    const r = drag.rect, v = cropImg(S.cur);
+    const r = drag.rect, v = cropImg(S.cur), drawn = drag.kind === 'new';
     drag = null;
-    if (r && r.w > 10 && r.h > 10) setCrop(S.cur, { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h });
-    else render();
+    if (!(r && r.w > 10 && r.h > 10)) { render(); return; }
+    const c = { x: r.x / v.w, y: r.y / v.h, w: r.w / v.w, h: r.h / v.h };
+    // a box drawn fresh is a hint: auto crop again inside it; resizing or moving is exact
+    if (drawn) { setDraw(false); snapInside(S.cur, c); } else setCrop(S.cur, c);
   };
   overlay.addEventListener('pointerup', endCrop);
   overlay.addEventListener('pointercancel', endCrop);
+  // Guided auto crop: find the frame inside the box c (normalised, on the crop picture).
+  // If no frame is found in it, the box itself becomes the crop.
+  function snapInside(f, c) {
+    const A = auto(f), img = cropImg(f);
+    // look a little outside the box too, so a box drawn just inside the frame still finds its edges
+    const m = 0.04, x = Math.max(0, c.x - c.w * m), y = Math.max(0, c.y - c.h * m);
+    const box = { x, y, w: Math.min(1, c.x + c.w * (1 + m)) - x, h: Math.min(1, c.y + c.h * (1 + m)) - y };
+    const snap = Neg.snapFrame(img, box, A.mode, S.linear, f.base || A.base);
+    if (snap) { setCrop(f, snap); status('Auto crop inside your box'); }
+    else { setCrop(f, c); status('No frame edges found: kept your box'); }
+  }
   const autoCrop = () => { if (S.cur) { setCrop(S.cur, null); if (!S.cur.strip) status('Auto crop'); } };
   overlay.addEventListener('dblclick', () => { if (S.tool === 'crop') autoCrop(); });
 
@@ -655,15 +677,7 @@
   setAspect(null);
   $('cropReset').onclick = autoCrop;
   $('cropNone').onclick = () => { if (S.cur) setCrop(S.cur, { x: 0, y: 0, w: 1, h: 1 }); };
-  $('cropSnap').onclick = () => {
-    const f = S.cur; if (!f) return;
-    const A = auto(f), img = cropImg(f), r = cropNow(f), c = { x: r.x / img.w, y: r.y / img.h, w: r.w / img.w, h: r.h / img.h };
-    // look a little outside the box too, so a box drawn just inside the frame still finds its edges
-    const m = 0.04, x = Math.max(0, c.x - c.w * m), y = Math.max(0, c.y - c.h * m);
-    const box = { x, y, w: Math.min(1, c.x + c.w * (1 + m)) - x, h: Math.min(1, c.y + c.h * (1 + m)) - y };
-    const snap = Neg.snapFrame(img, box, A.mode, S.linear, f.base || A.base);
-    if (snap) { setCrop(f, snap); if (!f.strip) status('Snapped to the frame'); } else { status('No frame edges found in the box: drag the edges by hand'); render(); }
-  };
+  $('cropDraw').onclick = () => setDraw(!S.drawBox);
   for (const b of $('mode').children) b.onclick = () => { if (S.cur) { S.cur.mode = b.dataset.mode; refreshAll(); } };
   $('modeAuto').onclick = () => { if (S.cur) { S.cur.mode = null; refreshAll(); } };
   $('cropAuto').onclick = autoCrop;

@@ -515,11 +515,16 @@
       used.add(i); used.add(i + 1);
     }
     if (!strips.length) return null;
-    // a lone row (the other one outside the picture): a strip on either side of it
+    // a lone row (the other one outside the picture): a strip on either side of it, unless another
+    // row of holes runs through that side (strips laid touching: it would sit across two strips)
     rows.forEach((r, i) => {
       if (used.has(i)) return;
       const off = (ROWS / 2) * p * Math.sqrt(1 + r.b * r.b);
-      for (const sg of [-1, 1]) strips.push({ a0: r.a0 + sg * off, b: r.b, m: r.m, pair: false });
+      for (const sg of [-1, 1]) {
+        const cc = cAt(r) + sg * off;
+        if (rows.some((q, j) => j !== i && Math.abs(cAt(q) - cc) < 0.85 * off)) continue;
+        strips.push({ a0: r.a0 + sg * off, b: r.b, m: r.m, pair: false });
+      }
     });
     // strip coordinates: u along the strip, v across it from the middle (pixels)
     const geo = (st) => {
@@ -591,17 +596,19 @@
         let x0 = Math.max(0, xs[1]), x1 = Math.min(W, xs[2]), y0 = Math.max(0, ys[1]), y1 = Math.min(H, ys[2]);
         const ix = (x1 - x0) * 0.012, iy = (y1 - y0) * 0.012;
         x0 += ix; x1 -= ix; y0 += iy; y1 -= iy;
-        frames.push({ c: (st.a0 + st.b * mid), u: s0, crop: { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H } });
+        frames.push({ c: (st.a0 + st.b * mid), u: s0, pair: st.pair, crop: { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: (y1 - y0) / H } });
       }
     }
     if (!frames.length) return null;
     frames.sort((q, r) => (Math.abs(q.c - r.c) > p ? q.c - r.c : q.u - r.u));
-    // the two candidate strips beside a lone row can both claim the same area: keep the first
+    // the two candidate strips beside a lone row can both claim the same area: keep the first,
+    // and a frame between two rows of holes always wins over one guessed from a lone row
     const keep = [];
-    for (const f of frames) {
+    for (const f of frames.filter((q) => q.pair).concat(frames.filter((q) => !q.pair))) {
       const a = f.crop;
       if (!keep.some((k) => { const b = k.crop, ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return ix > 0 && iy > 0 && ix * iy > 0.2 * a.w * a.h; })) keep.push(f);
     }
+    keep.sort((q, r) => (Math.abs(q.c - r.c) > p ? q.c - r.c : q.u - r.u));
     return { frames: keep.map((f) => f.crop), base: { raw, D }, light, mode, vertical, pitch: p / AL };
   }
 

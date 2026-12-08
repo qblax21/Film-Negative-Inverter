@@ -68,6 +68,8 @@ const STRIPS = [
   ['strips: B&W, light box, tilt, finger', { film: 'bw', tilt: 1.5, finger: true }],
   ['strips: colour, light box, tilt', { film: 'color', tilt: -1, light: [1, 1, 1] }],
   ['strips: colour, warm light box', { film: 'color', light: [1, 0.85, 0.62] }],
+  // strips laid touching, the top one cut off by the picture's edge (one row of its holes shows)
+  ['strips: B&W, touching, top cut off', { film: 'bw', tilt: 0.8, h: 1000, finger: true, strips: [{ c: 4, u0: -40, u1: 400, phase: 7 }, { c: 39, u0: -30, u1: 400, phase: 21 }, { c: 74, u0: 10, u1: 400, phase: 2 }] }],
   ['strips: B&W, vertical', { film: 'bw', vertical: true, tilt: 0.6, w: 1700, h: 2400 }],
   ['strip scan: colour, holder', { film: 'color', holder: true, k: 12, w: 1500, h: 480, strips: [{ c: 20, u0: -5, u1: 130, phase: 3 }] }],
 ];
